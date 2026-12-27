@@ -2,6 +2,11 @@ import { useState } from 'react';
 
 interface HelpModalProps {
   onClose: () => void;
+  vibeEnabled: boolean;
+  onToggleVibe: () => void;
+  wakeLockEnabled: boolean;
+  wakeLockSupported: boolean;
+  onToggleWakeLock: () => void;
 }
 
 const GUIDE_SECTIONS = [
@@ -9,7 +14,7 @@ const GUIDE_SECTIONS = [
     id: 'basic',
     title: '1. 基本操作と3タブの役割',
     body: [
-      '・📊 稼働：メンバー全員の稼働状況・島合算・自分の台入力・クオンツ分析を確認します。',
+      '・📊 稼働：メンバー全員の稼働状況・島合算・ホール傾向メモ・自分の台入力・クオンツ分析を確認します。',
       '・🎯 空き台：見つけた良さそうな空き台をストックし、台移動の候補として共有します。',
       '・💬 チャット：仲間との連絡・スタンプ報告・個別メッセージ（DM）を行います。',
     ],
@@ -35,15 +40,28 @@ const GUIDE_SECTIONS = [
   },
   {
     id: 'status',
-    title: '4. 稼働店舗の共有と休憩タイマーメモ',
+    title: '4. 店舗共有・傾向ピン留め・休憩メモ',
     body: [
-      '・入力パネルの「稼働店舗」を入れておくと、近隣店舗へ移動した際も居場所が一覧に表示されます。',
-      '・昼食などで離席する際はステータスを「☕ 休憩中」にし、店舗の休憩制限（30〜60分）を選ぶと、戻り予定時刻が自動計算されます。',
+      '・ルーム開設時に設定した店舗名は、招待URLから参加した仲間にも自動で引き継がれます。',
+      '・よく行く店舗は履歴に自動保存され、ワンタップで再入力できます。',
+      '・昼食などで離席する際はステータスを「☕ 休憩中」にし、制限時間（30〜60分）を選ぶと戻り予定時刻が表示されます。',
     ],
   },
 ];
 
 const VERSION_HISTORY = [
+  {
+    ver: 'v1.2.0',
+    date: '2026-12-27',
+    items: [
+      'バイブレーション ON/OFF 切替、画面スリープ防止（Wake Lock）ON/OFF を追加',
+      'ルーム開設時の店舗名・配分初期セットと、参加者への店舗名自動引き継ぎを追加',
+      '過去に入力した店舗名の履歴保存＆ワンタップ選択（最大10件）を追加',
+      'ホール全体傾向のピン留めボード（折りたたみ式）を追加',
+      '自分の台への「示唆・挙動 1行メモ」を追加',
+      'ホーム画面追加・全画面起動用の Web App Manifest に対応',
+    ],
+  },
   {
     ver: 'v1.1.0',
     date: '2026-12-27',
@@ -52,16 +70,13 @@ const VERSION_HISTORY = [
       '空き台（良台）候補ボードと確保済管理を追加',
       '稼働店舗の共有・稼働ステータス・休憩時間メモを追加',
       '重要イベント3種（確定報告・個別DM・空き台追加）のトースト通知を追加',
-      '開閉式スタンプドロワー（16種）を追加',
-      'ルーム開設者限定の「本日の稼働まとめコピー」機能を追加',
-      '使い方ガイド＆バージョン履歴モーダルを追加',
+      '開閉式スタンプドロワー（16種）と開設者限定「本日の稼働まとめコピー」を追加',
     ],
   },
   {
     ver: 'v1.0.0',
     date: '2026-12-27',
     items: [
-      '2タブ構成・モバイル向け大型ボタンUIを実装',
       '事前分布（通常日/特定日/均等）同期と確定演出フィルタ連動',
       'QUANT ANALYSIS（期待割ゲージ・設定1〜6ヒストグラム・モンテカルロ収支予測）',
       '空き台直接入力・同一機種の島合算・個別DM・オフライン永続化を実装',
@@ -69,19 +84,76 @@ const VERSION_HISTORY = [
   },
 ];
 
-export default function HelpModal({ onClose }: HelpModalProps) {
+export default function HelpModal({
+  onClose,
+  vibeEnabled,
+  onToggleVibe,
+  wakeLockEnabled,
+  wakeLockSupported,
+  onToggleWakeLock,
+}: HelpModalProps) {
   const [openId, setOpenId] = useState<string | null>('basic');
 
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-box" onClick={(e) => e.stopPropagation()}>
         <div className="row space-between mb-12">
-          <strong style={{ fontSize: '1rem', color: '#38bdf8' }}>📖 ガイド ＆ 更新履歴</strong>
+          <strong style={{ fontSize: '1rem', color: '#38bdf8' }}>⚙️ 設定 ＆ ガイド</strong>
           <button className="btn-sm" onClick={onClose}>
             閉じる
           </button>
         </div>
 
+        {/* 端末設定 */}
+        <div
+          className="mb-12"
+          style={{
+            background: '#0b1120',
+            border: '1px solid var(--border)',
+            borderRadius: '10px',
+            padding: '10px 12px',
+          }}
+        >
+          <div className="label" style={{ marginBottom: '8px' }}>端末設定（このスマホのみに保存）</div>
+          <div className="row space-between mb-8">
+            <div>
+              <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>📳 タップ時のバイブレーション</div>
+              <div className="muted" style={{ fontSize: '0.7rem' }}>ボタン押下時の軽い振動（Android対応）</div>
+            </div>
+            <button
+              className="btn-sm"
+              style={{
+                minWidth: '72px',
+                background: vibeEnabled ? 'linear-gradient(180deg, #10b981, #059669)' : '#334155',
+              }}
+              onClick={onToggleVibe}
+            >
+              {vibeEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          <div className="row space-between">
+            <div>
+              <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>☀️ 画面スリープ防止</div>
+              <div className="muted" style={{ fontSize: '0.7rem' }}>
+                {wakeLockSupported ? '稼働中に画面を点けたままにする' : 'このブラウザは非対応です'}
+              </div>
+            </div>
+            <button
+              className="btn-sm"
+              disabled={!wakeLockSupported}
+              style={{
+                minWidth: '72px',
+                opacity: wakeLockSupported ? 1 : 0.45,
+                background: wakeLockEnabled ? 'linear-gradient(180deg, #0ea5e9, #0284c7)' : '#334155',
+              }}
+              onClick={onToggleWakeLock}
+            >
+              {wakeLockEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+        </div>
+
+        {/* 使い方ガイド */}
         <div className="mb-12">
           <div className="label" style={{ marginBottom: '6px' }}>使い方ガイド</div>
           {GUIDE_SECTIONS.map((sec) => {
@@ -130,6 +202,7 @@ export default function HelpModal({ onClose }: HelpModalProps) {
           })}
         </div>
 
+        {/* バージョン履歴 */}
         <div>
           <div className="label" style={{ marginBottom: '6px' }}>バージョン履歴</div>
           {VERSION_HISTORY.map((v) => (

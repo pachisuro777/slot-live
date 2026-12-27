@@ -1,0 +1,17 @@
+{
+  "name": "Slot Live",
+  "short_name": "Slot Live",
+  "description": "リアルタイム稼働共有・ベイズ設定推測ツール",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

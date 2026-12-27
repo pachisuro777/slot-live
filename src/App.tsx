@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -29,7 +30,7 @@ interface MemberStatus {
   name: string;
   store: string;
   status: PlayStatus;
-  breakStart: string; // "HH:MM"
+  breakStart: string;
   breakMins: number;
   machine: string;
   unitNo: string;
@@ -37,6 +38,7 @@ interface MemberStatus {
   big: number;
   reg: number;
   confirmMin: number;
+  note: string;
 }
 
 interface ChatMessage {
@@ -79,9 +81,13 @@ const CONTACT_STAMPS = ['👀 周囲強', '🤔 移動検討', '☕ 休憩・飯
 const SIM_GAME_OPTIONS = [1000, 2000, 4000] as const;
 const BREAK_MIN_OPTIONS = [30, 40, 50, 60] as const;
 
-function vibrateTap() {
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-    navigator.vibrate(15);
+function loadStoreHistory(): string[] {
+  try {
+    const raw = localStorage.getItem('sl_store_history');
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x.trim()) : [];
+  } catch {
+    return [];
   }
 }
 
@@ -162,20 +168,36 @@ export default function App() {
     return (params.get('room') || '').toUpperCase();
   });
   const [roomCreatorUid, setRoomCreatorUid] = useState<string>('');
+  const [roomDefaultStore, setRoomDefaultStore] = useState<string>('');
+
+  // ホール全体傾向ピン留め
+  const [hallMemo, setHallMemo] = useState<string>('');
+  const [hallMemoDraft, setHallMemoDraft] = useState<string>('');
+  const [showHallMemoEdit, setShowHallMemoEdit] = useState<boolean>(false);
+
+  // 端末設定（バイブ・Wake Lock）
+  const [vibeEnabled, setVibeEnabled] = useState<boolean>(() => localStorage.getItem('sl_vibe') !== 'off');
+  const [wakeLockEnabled, setWakeLockEnabled] = useState<boolean>(
+    () => localStorage.getItem('sl_wakelock') === 'on'
+  );
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const wakeLockSupported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
 
   // タブ・表示設定
   const [activeTab, setActiveTab] = useState<'board' | 'vacant' | 'chat'>('board');
   const [viewMode, setViewMode] = useState<'table' | 'card'>('table');
   const [prior, setPrior] = useState<PriorMode>('strict');
+  const [createPrior, setCreatePrior] = useState<PriorMode>('strict');
   const [simGames, setSimGames] = useState<number>(2000);
   const [showHelp, setShowHelp] = useState<boolean>(false);
   const [showStamps, setShowStamps] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const [summaryCopied, setSummaryCopied] = useState<boolean>(false);
 
-  // 自分の稼働データ
+  // 自分の稼働データ・店舗履歴
   const [name, setName] = useState<string>(() => localStorage.getItem('sl_nickname') || '');
   const [store, setStore] = useState<string>(() => localStorage.getItem('sl_store') || '');
+  const [storeHistory, setStoreHistory] = useState<string[]>(() => loadStoreHistory());
   const [status, setStatus] = useState<PlayStatus>('playing');
   const [breakStart, setBreakStart] = useState<string>('');
   const [breakMins, setBreakMins] = useState<number>(50);
@@ -185,6 +207,7 @@ export default function App() {
   const [big, setBig] = useState<number>(0);
   const [reg, setReg] = useState<number>(0);
   const [confirmMin, setConfirmMin] = useState<number>(0);
+  const [note, setNote] = useState<string>('');
 
   // 直接入力用
   const [directMode, setDirectMode] = useState<boolean>(false);
@@ -213,11 +236,78 @@ export default function App() {
   const currentSpec = getMachineSpec(machine) || MACHINE_SPECS[0];
   const isAT = currentSpec.type === 'AT';
 
+  const vibrateTap = () => {
+    if (!vibeEnabled) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(15);
+    }
+  };
+
+  const rememberStore = (storeName: string) => {
+    const trimmed = storeName.trim();
+    if (!trimmed) return;
+    setStoreHistory((prev) => {
+      const next = [trimmed, ...prev.filter((s) => s !== trimmed)].slice(0, 10);
+      localStorage.setItem('sl_store_history', JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const removeStoreFromHistory = (target: string) => {
+    setStoreHistory((prev) => {
+      const next = prev.filter((s) => s !== target);
+      localStorage.setItem('sl_store_history', JSON.stringify(next));
+      return next;
+    });
+  };
+
   const triggerToast = (text: string) => {
     setToast(text);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3500);
   };
+
+  // Screen Wake Lock の制御
+  useEffect(() => {
+    if (!wakeLockSupported) return;
+    let active = true;
+
+    const acquire = async () => {
+      if (!wakeLockEnabled || !active) return;
+      try {
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
+      } catch {
+        // バッテリー節約モード等での拒否は無視
+      }
+    };
+
+    const release = async () => {
+      if (wakeLockRef.current) {
+        try {
+          await wakeLockRef.current.release();
+        } catch {
+          // ignore
+        }
+        wakeLockRef.current = null;
+      }
+    };
+
+    if (wakeLockEnabled) {
+      acquire();
+    } else {
+      release();
+    }
+
+    const handleVis = () => {
+      if (document.visibilityState === 'visible' && wakeLockEnabled) acquire();
+    };
+    document.addEventListener('visibilitychange', handleVis);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', handleVis);
+      release();
+    };
+  }, [wakeLockEnabled, wakeLockSupported]);
 
   useEffect(() => {
     ensureAuth()
@@ -225,7 +315,7 @@ export default function App() {
       .catch((err) => setAuthError(`認証エラー: ${err.message}`));
   }, []);
 
-  // ルーム設定（事前分布・開設者UID）の購読
+  // ルーム設定（事前分布・開設者・初期店舗・ホール傾向メモ）の購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
     const roomRef = doc(db, 'rooms', joinedRoom);
@@ -235,9 +325,9 @@ export default function App() {
       if (data.prior === 'strict' || data.prior === 'event' || data.prior === 'flat') {
         setPrior(data.prior);
       }
-      if (typeof data.createdBy === 'string') {
-        setRoomCreatorUid(data.createdBy);
-      }
+      if (typeof data.createdBy === 'string') setRoomCreatorUid(data.createdBy);
+      if (typeof data.defaultStore === 'string') setRoomDefaultStore(data.defaultStore);
+      if (typeof data.hallMemo === 'string') setHallMemo(data.hallMemo);
     });
     return () => unsubscribe();
   }, [uid, joinedRoom]);
@@ -268,6 +358,7 @@ export default function App() {
             big: Number(data.big) || 0,
             reg: Number(data.reg) || 0,
             confirmMin: Number(data.confirmMin) || 0,
+            note: data.note || '',
           });
           if (docSnap.id === uid) {
             setStore(data.store || '');
@@ -280,6 +371,7 @@ export default function App() {
             setBig(Number(data.big) || 0);
             setReg(Number(data.reg) || 0);
             setConfirmMin(Number(data.confirmMin) || 0);
+            setNote(data.note || '');
           }
         });
         list.sort((a, b) => (a.uid === uid ? -1 : b.uid === uid ? 1 : 0));
@@ -290,7 +382,7 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // 空き台候補ボードの購読 ＋ 新規追加トースト通知
+  // 空き台候補ボードの購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
     vacantInitRef.current = false;
@@ -334,7 +426,7 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // チャットの購読 ＋ 重要イベント（確定報告・自分宛DM）トースト通知
+  // チャットの購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
     msgInitRef.current = false;
@@ -396,6 +488,22 @@ export default function App() {
   const unreadMsgCount = activeTab === 'chat' ? 0 : Math.max(0, visibleMessages.length - readMsgCount);
   const newVacantBadge = activeTab === 'vacant' ? 0 : Math.max(0, openVacantCount - seenVacantCount);
 
+  const handleToggleVibe = () => {
+    const next = !vibeEnabled;
+    setVibeEnabled(next);
+    localStorage.setItem('sl_vibe', next ? 'on' : 'off');
+    if (next && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(15);
+    }
+  };
+
+  const handleToggleWakeLock = () => {
+    vibrateTap();
+    const next = !wakeLockEnabled;
+    setWakeLockEnabled(next);
+    localStorage.setItem('sl_wakelock', next ? 'on' : 'off');
+  };
+
   const handleChangePrior = async (nextPrior: PriorMode) => {
     vibrateTap();
     setPrior(nextPrior);
@@ -403,10 +511,20 @@ export default function App() {
     await setDoc(doc(db, 'rooms', joinedRoom), { prior: nextPrior }, { merge: true });
   };
 
+  const handleSaveHallMemo = async () => {
+    vibrateTap();
+    const trimmed = hallMemoDraft.trim();
+    setHallMemo(trimmed);
+    setShowHallMemoEdit(false);
+    if (!uid || !joinedRoom) return;
+    await setDoc(doc(db, 'rooms', joinedRoom), { hallMemo: trimmed }, { merge: true });
+  };
+
   const syncMyStatus = async (override?: Partial<MemberStatus>) => {
     if (!uid || !joinedRoom) return;
     const nextStore = override?.store ?? store;
     localStorage.setItem('sl_store', nextStore);
+    if (nextStore.trim()) rememberStore(nextStore);
     await setDoc(
       doc(db, 'rooms', joinedRoom, 'members', uid),
       {
@@ -421,6 +539,7 @@ export default function App() {
         big: override?.big ?? big,
         reg: override?.reg ?? reg,
         confirmMin: override?.confirmMin ?? confirmMin,
+        note: override?.note ?? note,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -492,13 +611,15 @@ export default function App() {
     setBig(0);
     setReg(0);
     setConfirmMin(0);
-    await syncMyStatus({ games: 0, big: 0, reg: 0, confirmMin: 0 });
+    setNote('');
+    await syncMyStatus({ games: 0, big: 0, reg: 0, confirmMin: 0, note: '' });
   };
 
   const handleCopySummary = async () => {
     vibrateTap();
     const today = new Date().toLocaleDateString('ja-JP');
     const lines = [`【Slot Live 稼働まとめ】${today} (ルーム: ${joinedRoom} / 事前分布: ${prior})`];
+    if (hallMemo) lines.push(`📌 ホール傾向: ${hallMemo}`);
     for (const m of members) {
       const spec = getMachineSpec(m.machine);
       const mIsAT = spec?.type === 'AT';
@@ -509,8 +630,9 @@ export default function App() {
       const storeTag = m.store ? `[${m.store}] ` : '';
       const unitTag = m.unitNo ? `#${m.unitNo}` : '';
       const badge = formatConfirmBadge(m.confirmMin);
+      const noteTag = m.note ? ` / メモ:${m.note}` : '';
       lines.push(
-        `・${m.name} ${storeTag}${m.machine}${unitTag}｜${m.games}G / ${probText} / 期待割${payout}${badge ? ` (${badge})` : ''}`
+        `・${m.name} ${storeTag}${m.machine}${unitTag}｜${m.games}G / ${probText} / 期待割${payout}${badge ? ` (${badge})` : ''}${noteTag}`
       );
     }
     await navigator.clipboard.writeText(lines.join('\n'));
@@ -522,20 +644,28 @@ export default function App() {
     if (!uid) return;
     vibrateTap();
     const newCode = generateRoomCode();
+    const trimmedStore = store.trim();
     localStorage.setItem('sl_nickname', name.trim() || 'メンバー');
     localStorage.setItem('sl_last_room', newCode);
+    localStorage.setItem('sl_store', trimmedStore);
+    if (trimmedStore) rememberStore(trimmedStore);
+
     await setDoc(doc(db, 'rooms', newCode), {
-      prior: 'strict',
+      prior: createPrior,
+      defaultStore: trimmedStore,
+      hallMemo: '',
       createdAt: serverTimestamp(),
       createdBy: uid,
     });
+    setPrior(createPrior);
     setRoomCreatorUid(uid);
+    setRoomDefaultStore(trimmedStore);
     setRoomId(newCode);
     setJoinedRoom(newCode);
     window.history.replaceState(null, '', `?room=${newCode}`);
     await setDoc(doc(db, 'rooms', newCode, 'members', uid), {
       name: name.trim() || 'メンバー',
-      store,
+      store: trimmedStore,
       status: 'playing',
       breakStart: '',
       breakMins: 50,
@@ -545,6 +675,7 @@ export default function App() {
       big: 0,
       reg: 0,
       confirmMin: 0,
+      note: '',
       updatedAt: serverTimestamp(),
     });
   };
@@ -555,13 +686,28 @@ export default function App() {
     vibrateTap();
     localStorage.setItem('sl_nickname', name.trim() || 'メンバー');
     localStorage.setItem('sl_last_room', code);
+
+    // ルームの初期店舗名を取得して自動引き継ぎ
+    let inheritedStore = store.trim();
+    try {
+      const roomSnap = await getDoc(doc(db, 'rooms', code));
+      const rData = roomSnap.data();
+      if (rData && typeof rData.defaultStore === 'string' && rData.defaultStore.trim()) {
+        inheritedStore = rData.defaultStore.trim();
+        setStore(inheritedStore);
+        rememberStore(inheritedStore);
+      }
+    } catch {
+      // ignore
+    }
+
     setJoinedRoom(code);
     window.history.replaceState(null, '', `?room=${code}`);
     await setDoc(
       doc(db, 'rooms', code, 'members', uid),
       {
         name: name.trim() || 'メンバー',
-        store,
+        store: inheritedStore,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -581,6 +727,7 @@ export default function App() {
     setMembers([]);
     setMessages([]);
     setVacantUnits([]);
+    setHallMemo('');
     setSelectedUid(null);
     setShowMyInput(false);
     setChatTargetUid('ALL');
@@ -637,7 +784,6 @@ export default function App() {
 
   return (
     <div className="container">
-      {/* 重要イベント トースト通知 */}
       {toast && (
         <div className="toast-banner" onClick={() => setToast(null)}>
           <span>{toast}</span>
@@ -645,8 +791,16 @@ export default function App() {
         </div>
       )}
 
-      {/* ガイド＆バージョン履歴モーダル */}
-      {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+      {showHelp && (
+        <HelpModal
+          onClose={() => setShowHelp(false)}
+          vibeEnabled={vibeEnabled}
+          onToggleVibe={handleToggleVibe}
+          wakeLockEnabled={wakeLockEnabled}
+          wakeLockSupported={wakeLockSupported}
+          onToggleWakeLock={handleToggleWakeLock}
+        />
+      )}
 
       <header>
         <div className="title">Slot Live</div>
@@ -659,7 +813,7 @@ export default function App() {
               setShowHelp(true);
             }}
           >
-            ?
+            ⚙️
           </button>
           {joinedRoom && (
             <>
@@ -683,6 +837,7 @@ export default function App() {
       {!uid ? (
         <div className="card muted">Firebase へ接続中...</div>
       ) : !joinedRoom ? (
+        /* ロビー画面：開設時の店舗名・配分初期セット＋店舗履歴 */
         <div className="card">
           <div className="mb-12">
             <label className="label">ニックネーム（仲間に表示されます）</label>
@@ -693,6 +848,68 @@ export default function App() {
               onChange={(e) => setName(e.target.value)}
             />
           </div>
+
+          <div className="mb-12">
+            <label className="label">稼働店舗（ルーム開設時に仲間へ自動共有）</label>
+            <input
+              type="text"
+              placeholder="例：新開地店"
+              value={store}
+              onChange={(e) => setStore(e.target.value)}
+            />
+            {storeHistory.length > 0 && (
+              <div className="chip-row">
+                {storeHistory.map((st) => (
+                  <span
+                    key={st}
+                    className="store-chip"
+                    onClick={() => {
+                      vibrateTap();
+                      setStore(st);
+                    }}
+                  >
+                    <span>{st}</span>
+                    <span
+                      className="store-chip-del"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeStoreFromHistory(st);
+                      }}
+                    >
+                      ×
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mb-12">
+            <label className="label">初期の配分前提（ルーム作成後いつでも変更可）</label>
+            <div className="row" style={{ gap: '6px' }}>
+              {PRIOR_LABELS.map((p) => (
+                <button
+                  key={p.mode}
+                  type="button"
+                  style={{
+                    flex: 1,
+                    minHeight: '40px',
+                    background:
+                      createPrior === p.mode
+                        ? 'linear-gradient(180deg, #0ea5e9, #0284c7)'
+                        : undefined,
+                  }}
+                  onClick={() => {
+                    vibrateTap();
+                    setCreatePrior(p.mode);
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="mb-12">
             <button className="btn-primary" onClick={handleCreateRoom}>
               新しいルームを作成して開始
@@ -716,7 +933,6 @@ export default function App() {
         </div>
       ) : (
         <>
-          {/* 休憩中バナー（自分が休憩中のとき常時表示） */}
           {status === 'break' && breakStart && (
             <div
               className="island-bar row space-between"
@@ -814,10 +1030,57 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 自分の台 入力パネル（店舗・ステータス・休憩メモ・数値入力） */}
+              {/* ホール全体傾向のピン留めボード（折りたたみ編集式） */}
+              <div
+                className="island-bar"
+                style={{
+                  borderColor: 'rgba(168, 85, 247, 0.4)',
+                  background: 'rgba(168, 85, 247, 0.08)',
+                }}
+              >
+                <div className="row space-between">
+                  <span style={{ color: '#d8b4fe', fontWeight: 700, fontSize: '0.76rem' }}>
+                    📌 ホール傾向メモ
+                  </span>
+                  <button
+                    className="btn-sm"
+                    style={{ minHeight: '28px', padding: '2px 8px', fontSize: '0.7rem' }}
+                    onClick={() => {
+                      vibrateTap();
+                      if (!showHallMemoEdit) setHallMemoDraft(hallMemo);
+                      setShowHallMemoEdit((v) => !v);
+                    }}
+                  >
+                    {showHallMemoEdit ? '閉じる' : '編集'}
+                  </button>
+                </div>
+                {showHallMemoEdit ? (
+                  <div className="row" style={{ marginTop: '6px' }}>
+                    <input
+                      type="text"
+                      placeholder="例：末尾7強め / マイジャグ島ベース高"
+                      value={hallMemoDraft}
+                      style={{ minHeight: '38px', padding: '6px 10px', fontSize: '0.82rem' }}
+                      onChange={(e) => setHallMemoDraft(e.target.value)}
+                    />
+                    <button
+                      className="btn-sm"
+                      style={{ background: '#7c3aed', whiteSpace: 'nowrap' }}
+                      onClick={handleSaveHallMemo}
+                    >
+                      保存
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ marginTop: '4px', fontSize: '0.78rem', color: hallMemo ? '#f8fafc' : '#94a3b8' }}>
+                    {hallMemo || '未記入（例：末尾傾向や全台系候補を全員で共有できます）'}
+                  </div>
+                )}
+              </div>
+
+              {/* 自分の台 入力パネル */}
               {showMyInput && (
                 <div className="card mine">
-                  {/* 店舗名 ＆ ステータス切替 */}
                   <div className="row mb-8">
                     <div style={{ flex: 1.2 }}>
                       <label className="label">稼働店舗</label>
@@ -849,7 +1112,24 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* 休憩中のみ：開始時刻＆制限分数メモ */}
+                  {storeHistory.length > 0 && (
+                    <div className="chip-row mb-8">
+                      {storeHistory.map((st) => (
+                        <span
+                          key={st}
+                          className="store-chip"
+                          onClick={() => {
+                            vibrateTap();
+                            setStore(st);
+                            syncMyStatus({ store: st });
+                          }}
+                        >
+                          {st}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   {status === 'break' && (
                     <div
                       style={{
@@ -940,6 +1220,18 @@ export default function App() {
                         onBlur={() => syncMyStatus()}
                       />
                     </div>
+                  </div>
+
+                  {/* 示唆・挙動 1行メモ */}
+                  <div className="mb-8">
+                    <label className="label">示唆・挙動メモ（任意・仲間に共有）</label>
+                    <input
+                      type="text"
+                      placeholder="例：直撃1回、高設定示唆強×2、ぶどう良好"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      onBlur={() => syncMyStatus()}
+                    />
                   </div>
 
                   <div className="row space-between mb-8">
@@ -1203,7 +1495,7 @@ export default function App() {
                                 className="muted"
                                 style={{
                                   fontSize: '0.66rem',
-                                  maxWidth: '140px',
+                                  maxWidth: '145px',
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
                                   whiteSpace: 'nowrap',
@@ -1214,6 +1506,20 @@ export default function App() {
                                   ? ` (戻${calcReturnHHMM(m.breakStart, m.breakMins)})`
                                   : ''}
                               </div>
+                              {m.note && (
+                                <div
+                                  style={{
+                                    fontSize: '0.64rem',
+                                    color: '#cbd5e1',
+                                    maxWidth: '145px',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  📝 {m.note}
+                                </div>
+                              )}
                             </td>
                             <td style={{ padding: '8px 4px', whiteSpace: 'nowrap' }}>
                               <div>{m.games}G</div>
@@ -1364,6 +1670,22 @@ export default function App() {
                         閉じる
                       </button>
                     </div>
+
+                    {selectedMember.note && (
+                      <div
+                        className="mb-8"
+                        style={{
+                          fontSize: '0.78rem',
+                          color: '#e2e8f0',
+                          background: '#0b1120',
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border)',
+                        }}
+                      >
+                        📝 {selectedMember.note}
+                      </div>
+                    )}
 
                     {mIsAT ? (
                       <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
@@ -1630,7 +1952,6 @@ export default function App() {
                 );
               })()}
 
-              {/* ルーム開設者限定：本日の稼働まとめコピー */}
               {isRoomCreator && (
                 <button
                   className="btn-sm"
@@ -1642,17 +1963,15 @@ export default function App() {
               )}
             </>
           ) : activeTab === 'vacant' ? (
-            /* 空き台候補ボードタブ */
             <VacantBoard
               roomId={joinedRoom}
               userName={name}
-              defaultStore={store}
+              defaultStore={store || roomDefaultStore}
               prior={prior}
               units={vacantUnits}
               onVibrate={vibrateTap}
             />
           ) : (
-            /* チャットタブ（開閉式スタンプドロワー） */
             <div className="chat-box">
               <div className="chat-header row space-between">
                 <span>💬 ライブチャット ({joinedRoom})</span>
@@ -1702,7 +2021,6 @@ export default function App() {
                 <div ref={chatEndRef} />
               </div>
 
-              {/* 開閉式スタンプドロワー（16種） */}
               {showStamps && (
                 <div className="stamp-drawer">
                   <div className="muted" style={{ fontSize: '0.68rem' }}>確定報告（ベイズ連動）</div>
@@ -1737,7 +2055,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* 宛先選択 ＋ スタンプ開閉ボタン ＋ テキスト入力 */}
               <form
                 className="chat-input-row"
                 onSubmit={(e) => {

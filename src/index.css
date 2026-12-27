@@ -478,3 +478,29 @@ button:active {
   flex-direction: column;
   gap: 8px;
 }
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.store-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #1e293b;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #e2e8f0;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.store-chip-del {
+  color: #94a3b8;
+  font-weight: 700;
+  padding: 0 2px;
+}
