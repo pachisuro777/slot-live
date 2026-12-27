@@ -377,3 +377,78 @@ export function estimateSettings(
     expectedPayout,
   };
 }
+export interface BalanceSimResult {
+  remainingGames: number;
+  trials: number;
+  p10: number;      // 下振れ目安（10%点・差枚）
+  median: number;   // 中央値（50%点・差枚）
+  p90: number;      // 上振れ目安（90%点・差枚）
+  winRate: number;  // プラス収支率（%）
+}
+
+function createMulberry32(seed: number) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * 事後確率に基づく残りG数の簡易モンテカルロ収支予測（ブラウザ用軽量版）
+ */
+export function simulateRemainingBalance(
+  spec: MachineSpec,
+  result: BayesResult,
+  remainingGames = 2000,
+  trials = 1000
+): BalanceSimResult {
+  const rng = createMulberry32(20261227);
+  const totalIn = remainingGames * 3;
+  // 2,000Gあたりの標準偏差目安（Aタイプ: 650枚 / AT機: 1,500枚）を √(G/2000) でスケーリング
+  const baseSigma = spec.type === 'AT' ? 1500 : 650;
+  const sigma = baseSigma * Math.sqrt(remainingGames / 2000);
+
+  // 累積分布（CDF）を作成
+  const cdf: number[] = [];
+  let acc = 0;
+  for (const p of result.probs) {
+    acc += p / 100;
+    cdf.push(acc);
+  }
+  if (cdf.length > 0) cdf[cdf.length - 1] = 1.0;
+
+  const samples: number[] = new Array(trials);
+  let wins = 0;
+
+  for (let t = 0; t < trials; t++) {
+    // 1. 事後確率から真の設定をサンプリング
+    const r = rng();
+    let idx = cdf.findIndex((c) => r <= c);
+    if (idx < 0) idx = cdf.length - 1;
+
+    // 2. 期待差枚 + Box-Muller法による正規乱数ノイズ
+    const mean = totalIn * (spec.payout[idx] / 100 - 1);
+    const u1 = Math.max(1e-12, rng());
+    const u2 = rng();
+    const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    const diff = mean + z * sigma;
+
+    samples[t] = diff;
+    if (diff > 0) wins++;
+  }
+
+  samples.sort((a, b) => a - b);
+
+  return {
+    remainingGames,
+    trials,
+    p10: Math.round(samples[Math.floor(trials * 0.1)]),
+    median: Math.round(samples[Math.floor(trials * 0.5)]),
+    p90: Math.round(samples[Math.floor(trials * 0.9)]),
+    winRate: (wins / trials) * 100,
+  };
+}

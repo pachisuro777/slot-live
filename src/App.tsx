@@ -12,7 +12,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db, ensureAuth } from './firebase';
-import { estimateSettings, getMachineSpec, MACHINE_SPECS, type PriorMode } from './bayes';
+import { estimateSettings, getMachineSpec, MACHINE_SPECS, simulateRemainingBalance, type PriorMode } from './bayes';
 
 interface MemberStatus {
   uid: string;
@@ -267,6 +267,83 @@ function renderQuantPanel(
       <div style={{ height: '4px', background: '#1e293b', borderRadius: '2px', marginTop: '2px', overflow: 'hidden' }}>
         <div style={{ width: `${confidencePct}%`, height: '100%', background: '#38bdf8' }} />
       </div>
+{/* 残り2,000G モンテカルロ収支レンジ予測 */}
+      {(() => {
+        const sim = simulateRemainingBalance(spec, res, 2000, 1000);
+        // -3000枚 〜 +3000枚 を 0% 〜 100% にマッピング（0枚ラインは50%位置）
+        const toPct = (v: number) => Math.min(100, Math.max(0, ((v + 3000) / 6000) * 100));
+        const leftPct = toPct(sim.p10);
+        const rightPct = toPct(sim.p90);
+        const medPct = toPct(sim.median);
+        const fmt = (v: number) => (v > 0 ? `+${v}` : `${v}`);
+
+        return (
+          <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #1e293b' }}>
+            <div className="row space-between" style={{ fontSize: '0.68rem', marginBottom: '4px' }}>
+              <span style={{ color: '#94a3b8' }}>
+                残り2,000G 収支予測 <span style={{ fontSize: '0.62rem' }}>(MC 1,000試行)</span>
+              </span>
+              <span style={{ color: sim.winRate >= 50 ? '#34d399' : '#f87171', fontWeight: 700 }}>
+                勝率 {sim.winRate.toFixed(1)}%
+              </span>
+            </div>
+
+            {/* レンジバー（-3000枚〜+3000枚、中央白線が0枚） */}
+            <div
+              style={{
+                position: 'relative',
+                height: '12px',
+                background: '#1e293b',
+                borderRadius: '6px',
+                marginBottom: '4px',
+              }}
+            >
+              {/* 10%〜90%区間バー */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${leftPct}%`,
+                  width: `${Math.max(2, rightPct - leftPct)}%`,
+                  top: '2px',
+                  bottom: '2px',
+                  borderRadius: '4px',
+                  background: 'linear-gradient(90deg, rgba(244,63,94,0.7), rgba(56,189,248,0.85), rgba(16,185,129,0.85))',
+                }}
+              />
+              {/* 0枚基準線 */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: 0,
+                  bottom: 0,
+                  width: '1px',
+                  background: 'rgba(248,250,252,0.55)',
+                }}
+              />
+              {/* 中央値マーカー */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${medPct}%`,
+                  top: '-1px',
+                  bottom: '-1px',
+                  width: '3px',
+                  transform: 'translateX(-50%)',
+                  background: '#fbbf24',
+                  borderRadius: '2px',
+                }}
+              />
+            </div>
+
+            <div className="row space-between" style={{ fontSize: '0.65rem', color: '#94a3b8' }}>
+              <span>下振れ(10%): <strong style={{ color: '#f87171' }}>{fmt(sim.p10)}枚</strong></span>
+              <span>中央値: <strong style={{ color: '#fbbf24' }}>{fmt(sim.median)}枚</strong></span>
+              <span>上振れ(90%): <strong style={{ color: '#34d399' }}>{fmt(sim.p90)}枚</strong></span>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
