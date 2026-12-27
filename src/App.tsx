@@ -19,10 +19,18 @@ import {
   simulateRemainingBalance,
   type PriorMode,
 } from './bayes';
+import HelpModal from './components/HelpModal';
+import VacantBoard, { type VacantUnit } from './components/VacantBoard';
+
+type PlayStatus = 'playing' | 'break' | 'done';
 
 interface MemberStatus {
   uid: string;
   name: string;
+  store: string;
+  status: PlayStatus;
+  breakStart: string; // "HH:MM"
+  breakMins: number;
   machine: string;
   unitNo: string;
   games: number;
@@ -38,6 +46,7 @@ interface ChatMessage {
   text: string;
   toUid?: string;
   toName?: string;
+  isConfirm?: boolean;
   createdAt: Timestamp | null;
 }
 
@@ -54,21 +63,40 @@ const CONFIRM_STAMPS: { label: string; short: string; minSetting: number }[] = [
   { label: '🌈 6確！', short: '🌈 6確', minSetting: 6 },
 ];
 
-const QUICK_STAMPS = [
+const REACTION_STAMPS = [
+  '🎊 おめでとう',
+  '😢 残念',
+  '🔥 ナイス！',
+  '🙏 ファイト',
   '🎉 当たり',
   '😆 順調',
   '😭 ハマり',
-  '👀 周囲強',
-  '🤔 移動検討',
   '👍 了解',
 ];
 
+const CONTACT_STAMPS = ['👀 周囲強', '🤔 移動検討', '☕ 休憩・飯', '🏁 お疲れ様'];
+
 const SIM_GAME_OPTIONS = [1000, 2000, 4000] as const;
+const BREAK_MIN_OPTIONS = [30, 40, 50, 60] as const;
 
 function vibrateTap() {
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     navigator.vibrate(15);
   }
+}
+
+function getNowHHMM(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function calcReturnHHMM(startHHMM: string, mins: number): string {
+  const parts = startHHMM.split(':').map(Number);
+  if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return '--:--';
+  const total = parts[0] * 60 + parts[1] + mins;
+  const hh = Math.floor((total % 1440) / 60);
+  const mm = total % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
 function generateRoomCode(): string {
@@ -103,6 +131,12 @@ function formatConfirmBadge(confirmMin: number): string {
   return '';
 }
 
+function getStatusInfo(status: PlayStatus) {
+  if (status === 'break') return { label: '☕ 休憩', color: '#fbbf24', bg: 'rgba(245,158,11,0.18)' };
+  if (status === 'done') return { label: '🏁 撤収', color: '#94a3b8', bg: 'rgba(148,163,184,0.18)' };
+  return { label: '🟢 稼働', color: '#34d399', bg: 'rgba(16,185,129,0.16)' };
+}
+
 function getQuantSignal(expectedPayout: number, lowSettingProb: number, games: number) {
   if (games < 300) {
     return { label: 'データ不足', color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' };
@@ -127,15 +161,24 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     return (params.get('room') || '').toUpperCase();
   });
+  const [roomCreatorUid, setRoomCreatorUid] = useState<string>('');
 
   // タブ・表示設定
-  const [activeTab, setActiveTab] = useState<'board' | 'chat'>('board');
+  const [activeTab, setActiveTab] = useState<'board' | 'vacant' | 'chat'>('board');
   const [viewMode, setViewMode] = useState<'table' | 'card'>('table');
   const [prior, setPrior] = useState<PriorMode>('strict');
   const [simGames, setSimGames] = useState<number>(2000);
+  const [showHelp, setShowHelp] = useState<boolean>(false);
+  const [showStamps, setShowStamps] = useState<boolean>(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [summaryCopied, setSummaryCopied] = useState<boolean>(false);
 
   // 自分の稼働データ
   const [name, setName] = useState<string>(() => localStorage.getItem('sl_nickname') || '');
+  const [store, setStore] = useState<string>(() => localStorage.getItem('sl_store') || '');
+  const [status, setStatus] = useState<PlayStatus>('playing');
+  const [breakStart, setBreakStart] = useState<string>('');
+  const [breakMins, setBreakMins] = useState<number>(50);
   const [machine, setMachine] = useState<string>(MACHINE_SPECS[0].name);
   const [unitNo, setUnitNo] = useState<string>('');
   const [games, setGames] = useState<number>(0);
@@ -143,16 +186,18 @@ export default function App() {
   const [reg, setReg] = useState<number>(0);
   const [confirmMin, setConfirmMin] = useState<number>(0);
 
-  // 空き台直接入力用フォーム状態
+  // 直接入力用
   const [directMode, setDirectMode] = useState<boolean>(false);
   const [draftGames, setDraftGames] = useState<string>('0');
   const [draftBig, setDraftBig] = useState<string>('0');
   const [draftReg, setDraftReg] = useState<string>('0');
 
-  // メンバー・チャット
+  // メンバー・空き台・チャット
   const [members, setMembers] = useState<MemberStatus[]>([]);
+  const [vacantUnits, setVacantUnits] = useState<VacantUnit[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [readCount, setReadCount] = useState<number>(0);
+  const [readMsgCount, setReadMsgCount] = useState<number>(0);
+  const [seenVacantCount, setSeenVacantCount] = useState<number>(0);
   const [chatText, setChatText] = useState<string>('');
   const [chatTargetUid, setChatTargetUid] = useState<string>('ALL');
   const [copied, setCopied] = useState<boolean>(false);
@@ -161,8 +206,18 @@ export default function App() {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const msgInitRef = useRef<boolean>(false);
+  const vacantInitRef = useRef<boolean>(false);
+
   const currentSpec = getMachineSpec(machine) || MACHINE_SPECS[0];
   const isAT = currentSpec.type === 'AT';
+
+  const triggerToast = (text: string) => {
+    setToast(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3500);
+  };
 
   useEffect(() => {
     ensureAuth()
@@ -170,21 +225,26 @@ export default function App() {
       .catch((err) => setAuthError(`認証エラー: ${err.message}`));
   }, []);
 
+  // ルーム設定（事前分布・開設者UID）の購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
     const roomRef = doc(db, 'rooms', joinedRoom);
     const unsubscribe = onSnapshot(roomRef, (snap) => {
       const data = snap.data();
-      if (data && (data.prior === 'strict' || data.prior === 'event' || data.prior === 'flat')) {
+      if (!data) return;
+      if (data.prior === 'strict' || data.prior === 'event' || data.prior === 'flat') {
         setPrior(data.prior);
+      }
+      if (typeof data.createdBy === 'string') {
+        setRoomCreatorUid(data.createdBy);
       }
     });
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
+  // メンバー稼働状況の購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
-
     const membersRef = collection(db, 'rooms', joinedRoom, 'members');
     const unsubscribe = onSnapshot(
       membersRef,
@@ -193,25 +253,32 @@ export default function App() {
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
           const mName = data.machine || MACHINE_SPECS[0].name;
-          const g = Number(data.games) || 0;
-          const b = Number(data.big) || 0;
-          const r = Number(data.reg) || 0;
+          const st: PlayStatus =
+            data.status === 'break' || data.status === 'done' ? data.status : 'playing';
           list.push({
             uid: docSnap.id,
             name: data.name || '名無し',
+            store: data.store || '',
+            status: st,
+            breakStart: data.breakStart || '',
+            breakMins: Number(data.breakMins) || 50,
             machine: mName,
             unitNo: data.unitNo || '',
-            games: g,
-            big: b,
-            reg: r,
+            games: Number(data.games) || 0,
+            big: Number(data.big) || 0,
+            reg: Number(data.reg) || 0,
             confirmMin: Number(data.confirmMin) || 0,
           });
           if (docSnap.id === uid) {
+            setStore(data.store || '');
+            setStatus(st);
+            setBreakStart(data.breakStart || '');
+            setBreakMins(Number(data.breakMins) || 50);
             setMachine(mName);
             setUnitNo(data.unitNo || '');
-            setGames(g);
-            setBig(b);
-            setReg(r);
+            setGames(Number(data.games) || 0);
+            setBig(Number(data.big) || 0);
+            setReg(Number(data.reg) || 0);
             setConfirmMin(Number(data.confirmMin) || 0);
           }
         });
@@ -220,13 +287,57 @@ export default function App() {
       },
       (err) => setAuthError(`同期エラー: ${err.message}`)
     );
-
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
+  // 空き台候補ボードの購読 ＋ 新規追加トースト通知
   useEffect(() => {
     if (!uid || !joinedRoom) return;
+    vacantInitRef.current = false;
+    const q = query(
+      collection(db, 'rooms', joinedRoom, 'vacantUnits'),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    );
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const list: VacantUnit[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        list.push({
+          id: docSnap.id,
+          store: d.store || '',
+          machine: d.machine || '',
+          unitNo: d.unitNo || '',
+          games: Number(d.games) || 0,
+          big: Number(d.big) || 0,
+          reg: Number(d.reg) || 0,
+          memo: d.memo || '',
+          addedBy: d.addedBy || 'メンバー',
+          claimedBy: d.claimedBy || null,
+          createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
+        });
+      });
 
+      if (vacantInitRef.current) {
+        snapshot.docChanges().forEach((chg) => {
+          if (chg.type === 'added') {
+            const d = chg.doc.data();
+            triggerToast(`🎯 空き台追加：${d.machine} #${d.unitNo}（${d.addedBy || 'メンバー'}）`);
+          }
+        });
+      } else {
+        vacantInitRef.current = true;
+        setSeenVacantCount(list.filter((u) => !u.claimedBy).length);
+      }
+      setVacantUnits(list);
+    });
+    return () => unsubscribe();
+  }, [uid, joinedRoom]);
+
+  // チャットの購読 ＋ 重要イベント（確定報告・自分宛DM）トースト通知
+  useEffect(() => {
+    if (!uid || !joinedRoom) return;
+    msgInitRef.current = false;
     const q = query(
       collection(db, 'rooms', joinedRoom, 'messages'),
       orderBy('createdAt', 'desc'),
@@ -243,28 +354,47 @@ export default function App() {
           text: d.text || '',
           toUid: d.toUid || undefined,
           toName: d.toName || undefined,
+          isConfirm: Boolean(d.isConfirm),
           createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
         });
       });
+
+      if (msgInitRef.current) {
+        snapshot.docChanges().forEach((chg) => {
+          if (chg.type === 'added') {
+            const d = chg.doc.data();
+            if (d.uid === uid) return;
+            if (d.toUid === uid) {
+              triggerToast(`🔒 ${d.name || 'メンバー'} から個別メッセージ`);
+            } else if (d.isConfirm) {
+              triggerToast(`🏆 確定報告（${d.name || 'メンバー'}）：${d.text}`);
+            }
+          }
+        });
+      } else {
+        msgInitRef.current = true;
+      }
       setMessages(list.reverse());
     });
-
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
   const visibleMessages = messages.filter(
     (msg) => !msg.toUid || msg.toUid === uid || msg.uid === uid
   );
+  const openVacantCount = vacantUnits.filter((u) => !u.claimedBy).length;
 
-  // チャットタブを開いている間は既読数を同期
   useEffect(() => {
     if (activeTab === 'chat') {
-      setReadCount(visibleMessages.length);
+      setReadMsgCount(visibleMessages.length);
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    } else if (activeTab === 'vacant') {
+      setSeenVacantCount(openVacantCount);
     }
-  }, [activeTab, visibleMessages.length]);
+  }, [activeTab, visibleMessages.length, openVacantCount]);
 
-  const unreadCount = activeTab === 'chat' ? 0 : Math.max(0, visibleMessages.length - readCount);
+  const unreadMsgCount = activeTab === 'chat' ? 0 : Math.max(0, visibleMessages.length - readMsgCount);
+  const newVacantBadge = activeTab === 'vacant' ? 0 : Math.max(0, openVacantCount - seenVacantCount);
 
   const handleChangePrior = async (nextPrior: PriorMode) => {
     vibrateTap();
@@ -275,10 +405,16 @@ export default function App() {
 
   const syncMyStatus = async (override?: Partial<MemberStatus>) => {
     if (!uid || !joinedRoom) return;
+    const nextStore = override?.store ?? store;
+    localStorage.setItem('sl_store', nextStore);
     await setDoc(
       doc(db, 'rooms', joinedRoom, 'members', uid),
       {
         name: override?.name ?? (name.trim() || 'メンバー'),
+        store: nextStore,
+        status: override?.status ?? status,
+        breakStart: override?.breakStart ?? breakStart,
+        breakMins: override?.breakMins ?? breakMins,
         machine: override?.machine ?? machine,
         unitNo: override?.unitNo ?? unitNo,
         games: override?.games ?? games,
@@ -291,11 +427,12 @@ export default function App() {
     );
   };
 
-  const handleSendMessage = async (textToSend?: string, forceAll = false) => {
+  const handleSendMessage = async (textToSend?: string, forceAll = false, isConfirm = false) => {
     const body = (textToSend ?? chatText).trim();
     if (!uid || !joinedRoom || !body) return;
     vibrateTap();
     if (!textToSend) setChatText('');
+    setShowStamps(false);
 
     const targetMember =
       !forceAll && chatTargetUid !== 'ALL'
@@ -306,6 +443,7 @@ export default function App() {
       uid,
       name: name.trim() || 'メンバー',
       text: body,
+      isConfirm,
       ...(targetMember ? { toUid: targetMember.uid, toName: targetMember.name } : {}),
       createdAt: serverTimestamp(),
     });
@@ -315,10 +453,11 @@ export default function App() {
     vibrateTap();
     const nextConfirm = Math.max(confirmMin, minSetting);
     setConfirmMin(nextConfirm);
+    setShowStamps(false);
     const unitTag = unitNo ? ` (#${unitNo})` : '';
     await Promise.all([
       syncMyStatus({ confirmMin: nextConfirm }),
-      handleSendMessage(`${label}${unitTag} 【ベイズ推定へ自動反映】`, true),
+      handleSendMessage(`${label}${unitTag} 【ベイズ推定へ自動反映】`, true, true),
     ]);
   };
 
@@ -356,6 +495,29 @@ export default function App() {
     await syncMyStatus({ games: 0, big: 0, reg: 0, confirmMin: 0 });
   };
 
+  const handleCopySummary = async () => {
+    vibrateTap();
+    const today = new Date().toLocaleDateString('ja-JP');
+    const lines = [`【Slot Live 稼働まとめ】${today} (ルーム: ${joinedRoom} / 事前分布: ${prior})`];
+    for (const m of members) {
+      const spec = getMachineSpec(m.machine);
+      const mIsAT = spec?.type === 'AT';
+      const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
+      const res = estimateSettings(spec, m.games, m.big, m.reg, { prior, allowedSettings: allowed });
+      const probText = mIsAT ? formatProb(m.games, m.big) : formatProb(m.games, m.big + m.reg);
+      const payout = res ? `${res.expectedPayout.toFixed(1)}%` : '---';
+      const storeTag = m.store ? `[${m.store}] ` : '';
+      const unitTag = m.unitNo ? `#${m.unitNo}` : '';
+      const badge = formatConfirmBadge(m.confirmMin);
+      lines.push(
+        `・${m.name} ${storeTag}${m.machine}${unitTag}｜${m.games}G / ${probText} / 期待割${payout}${badge ? ` (${badge})` : ''}`
+      );
+    }
+    await navigator.clipboard.writeText(lines.join('\n'));
+    setSummaryCopied(true);
+    setTimeout(() => setSummaryCopied(false), 2000);
+  };
+
   const handleCreateRoom = async () => {
     if (!uid) return;
     vibrateTap();
@@ -367,11 +529,16 @@ export default function App() {
       createdAt: serverTimestamp(),
       createdBy: uid,
     });
+    setRoomCreatorUid(uid);
     setRoomId(newCode);
     setJoinedRoom(newCode);
     window.history.replaceState(null, '', `?room=${newCode}`);
     await setDoc(doc(db, 'rooms', newCode, 'members', uid), {
       name: name.trim() || 'メンバー',
+      store,
+      status: 'playing',
+      breakStart: '',
+      breakMins: 50,
       machine,
       unitNo,
       games: 0,
@@ -394,6 +561,7 @@ export default function App() {
       doc(db, 'rooms', code, 'members', uid),
       {
         name: name.trim() || 'メンバー',
+        store,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -412,6 +580,7 @@ export default function App() {
     setJoinedRoom('');
     setMembers([]);
     setMessages([]);
+    setVacantUnits([]);
     setSelectedUid(null);
     setShowMyInput(false);
     setChatTargetUid('ALL');
@@ -419,7 +588,7 @@ export default function App() {
     window.history.replaceState(null, '', window.location.pathname);
   };
 
-  // 同一機種を2人以上で打っている場合の島合算を計算
+  // 同一機種の島合算
   const islandSummaries = (() => {
     const map = new Map<string, MemberStatus[]>();
     for (const m of members) {
@@ -464,21 +633,45 @@ export default function App() {
 
   const selectedMember = members.find((m) => m.uid === selectedUid) || null;
   const otherMembers = members.filter((m) => m.uid !== uid);
+  const isRoomCreator = Boolean(uid && roomCreatorUid && uid === roomCreatorUid);
 
   return (
     <div className="container">
+      {/* 重要イベント トースト通知 */}
+      {toast && (
+        <div className="toast-banner" onClick={() => setToast(null)}>
+          <span>{toast}</span>
+          <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>✕</span>
+        </div>
+      )}
+
+      {/* ガイド＆バージョン履歴モーダル */}
+      {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+
       <header>
         <div className="title">Slot Live</div>
-        {joinedRoom && (
-          <div className="row">
-            <button className="btn-copy" onClick={handleCopyInvite}>
-              {copied ? 'コピー済' : '招待URL'}
-            </button>
-            <button className="btn-sm" onClick={handleLeave}>
-              退出
-            </button>
-          </div>
-        )}
+        <div className="row" style={{ gap: '6px' }}>
+          <button
+            className="btn-sm"
+            style={{ minWidth: '38px', padding: '6px 10px' }}
+            onClick={() => {
+              vibrateTap();
+              setShowHelp(true);
+            }}
+          >
+            ?
+          </button>
+          {joinedRoom && (
+            <>
+              <button className="btn-copy" onClick={handleCopyInvite}>
+                {copied ? 'コピー済' : '招待URL'}
+              </button>
+              <button className="btn-sm" onClick={handleLeave}>
+                退出
+              </button>
+            </>
+          )}
+        </div>
       </header>
 
       {authError && (
@@ -523,32 +716,60 @@ export default function App() {
         </div>
       ) : (
         <>
-          {/* 上部固定2タブ */}
-          <div className="tab-bar">
+          {/* 休憩中バナー（自分が休憩中のとき常時表示） */}
+          {status === 'break' && breakStart && (
+            <div
+              className="island-bar row space-between"
+              style={{ borderColor: '#f59e0b', background: 'rgba(245,158,11,0.14)' }}
+            >
+              <span>
+                ☕ <strong>休憩中</strong>（開始 {breakStart} / {breakMins}分）
+              </span>
+              <strong style={{ color: '#fbbf24' }}>
+                戻り予定 {calcReturnHHMM(breakStart, breakMins)}
+              </strong>
+            </div>
+          )}
+
+          {/* 上部固定3タブ */}
+          <div className="tab-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
             <button
               className={`tab-btn ${activeTab === 'board' ? 'active' : ''}`}
+              style={{ fontSize: '0.82rem', padding: '6px 4px' }}
               onClick={() => {
                 vibrateTap();
                 setActiveTab('board');
               }}
             >
-              📊 稼働ボード ({members.length})
+              📊 稼働 ({members.length})
+            </button>
+            <button
+              className={`tab-btn ${activeTab === 'vacant' ? 'active' : ''}`}
+              style={{ fontSize: '0.82rem', padding: '6px 4px' }}
+              onClick={() => {
+                vibrateTap();
+                setActiveTab('vacant');
+              }}
+            >
+              🎯 空き台
+              {newVacantBadge > 0 && <span className="unread-dot">{newVacantBadge}</span>}
             </button>
             <button
               className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
+              style={{ fontSize: '0.82rem', padding: '6px 4px' }}
               onClick={() => {
                 vibrateTap();
                 setActiveTab('chat');
               }}
             >
               💬 チャット
-              {unreadCount > 0 && <span className="unread-dot">{unreadCount}</span>}
+              {unreadMsgCount > 0 && <span className="unread-dot">{unreadMsgCount}</span>}
             </button>
           </div>
 
           {activeTab === 'board' ? (
             <>
-              {/* コントロールバー：事前分布 ＋ 表示切替 ＋ 入力開閉 */}
+              {/* コントロールバー */}
               <div className="row space-between mb-8" style={{ flexWrap: 'wrap', gap: '6px' }}>
                 <div className="row" style={{ gap: '4px' }}>
                   {PRIOR_LABELS.map((p) => (
@@ -556,7 +777,8 @@ export default function App() {
                       key={p.mode}
                       className="btn-sm"
                       style={{
-                        background: prior === p.mode ? 'linear-gradient(180deg, #0ea5e9, #0284c7)' : undefined,
+                        background:
+                          prior === p.mode ? 'linear-gradient(180deg, #0ea5e9, #0284c7)' : undefined,
                       }}
                       onClick={() => handleChangePrior(p.mode)}
                     >
@@ -567,9 +789,7 @@ export default function App() {
                 <div className="row" style={{ gap: '6px' }}>
                   <button
                     className="btn-sm"
-                    style={{
-                      background: viewMode === 'card' ? '#7c3aed' : undefined,
-                    }}
+                    style={{ background: viewMode === 'card' ? '#7c3aed' : undefined }}
                     onClick={() => {
                       vibrateTap();
                       setViewMode((v) => (v === 'table' ? 'card' : 'table'));
@@ -594,9 +814,103 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 自分の台 入力パネル（開閉式） */}
+              {/* 自分の台 入力パネル（店舗・ステータス・休憩メモ・数値入力） */}
               {showMyInput && (
                 <div className="card mine">
+                  {/* 店舗名 ＆ ステータス切替 */}
+                  <div className="row mb-8">
+                    <div style={{ flex: 1.2 }}>
+                      <label className="label">稼働店舗</label>
+                      <input
+                        type="text"
+                        placeholder="例：新開地店"
+                        value={store}
+                        onChange={(e) => setStore(e.target.value)}
+                        onBlur={() => syncMyStatus()}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label className="label">状態</label>
+                      <select
+                        value={status}
+                        onChange={(e) => {
+                          const nextSt = e.target.value as PlayStatus;
+                          setStatus(nextSt);
+                          const nextBreakStart =
+                            nextSt === 'break' ? breakStart || getNowHHMM() : '';
+                          setBreakStart(nextBreakStart);
+                          syncMyStatus({ status: nextSt, breakStart: nextBreakStart });
+                        }}
+                      >
+                        <option value="playing">🟢 稼働中</option>
+                        <option value="break">☕ 休憩中</option>
+                        <option value="done">🏁 撤収</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* 休憩中のみ：開始時刻＆制限分数メモ */}
+                  {status === 'break' && (
+                    <div
+                      style={{
+                        background: 'rgba(245,158,11,0.1)',
+                        border: '1px solid rgba(245,158,11,0.4)',
+                        borderRadius: '10px',
+                        padding: '8px 10px',
+                        marginBottom: '10px',
+                      }}
+                    >
+                      <div className="row space-between mb-8">
+                        <span style={{ fontSize: '0.76rem', color: '#fbbf24', fontWeight: 700 }}>
+                          ☕ 休憩メモ（戻り予定: {calcReturnHHMM(breakStart, breakMins)}）
+                        </span>
+                        <button
+                          className="btn-sm"
+                          style={{ minHeight: '30px', fontSize: '0.7rem' }}
+                          onClick={() => {
+                            const now = getNowHHMM();
+                            setBreakStart(now);
+                            syncMyStatus({ breakStart: now });
+                          }}
+                        >
+                          今を開始時刻に
+                        </button>
+                      </div>
+                      <div className="row">
+                        <input
+                          type="time"
+                          value={breakStart}
+                          style={{ flex: 1, minHeight: '38px', padding: '6px 8px' }}
+                          onChange={(e) => {
+                            setBreakStart(e.target.value);
+                            syncMyStatus({ breakStart: e.target.value });
+                          }}
+                        />
+                        <div className="row" style={{ gap: '4px' }}>
+                          {BREAK_MIN_OPTIONS.map((m) => (
+                            <button
+                              key={m}
+                              className="btn-sm"
+                              style={{
+                                minHeight: '38px',
+                                padding: '4px 7px',
+                                fontSize: '0.72rem',
+                                background: breakMins === m ? '#d97706' : '#1e293b',
+                              }}
+                              onClick={() => {
+                                vibrateTap();
+                                setBreakMins(m);
+                                syncMyStatus({ breakMins: m });
+                              }}
+                            >
+                              {m}分
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="row mb-8">
                     <div style={{ flex: 2 }}>
                       <label className="label">機種名</label>
@@ -628,7 +942,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* リアルタイム加算 vs 直接入力の切替 */}
                   <div className="row space-between mb-8">
                     <span className="muted" style={{ fontSize: '0.76rem' }}>
                       現在: <strong>{games}G</strong> / {isAT ? `初当り ${big}` : `B${big} R${reg}`}
@@ -650,7 +963,15 @@ export default function App() {
                   </div>
 
                   {directMode ? (
-                    <div style={{ background: '#0b1120', padding: '10px', borderRadius: '10px', marginBottom: '10px', border: '1px solid var(--border)' }}>
+                    <div
+                      style={{
+                        background: '#0b1120',
+                        padding: '10px',
+                        borderRadius: '10px',
+                        marginBottom: '10px',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
                       <div className="row mb-8">
                         <div style={{ flex: 1 }}>
                           <label className="label">{isAT ? '通常G数' : '総G数'}</label>
@@ -759,7 +1080,9 @@ export default function App() {
 
                   <div className="row space-between">
                     <div className="row" style={{ flex: 1 }}>
-                      <span className="muted" style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>確定:</span>
+                      <span className="muted" style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
+                        確定:
+                      </span>
                       <select
                         value={confirmMin}
                         style={{ minHeight: '38px', padding: '6px 8px', fontSize: '0.82rem', width: 'auto' }}
@@ -787,7 +1110,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* 同一機種の島合算バー（2人以上で自動表示） */}
+              {/* 同一機種の島合算バー */}
               {islandSummaries.map((isl) => (
                 <div key={isl.machine} className="island-bar row space-between">
                   <div>
@@ -808,13 +1131,13 @@ export default function App() {
                 </div>
               ))}
 
-              {/* メンバー稼働状況：デフォルト一覧表 or カード */}
+              {/* メンバー一覧表 or カード */}
               {viewMode === 'table' ? (
                 <div className="card" style={{ padding: '8px', overflowX: 'auto' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.76rem' }}>
                     <thead>
                       <tr style={{ borderBottom: '1px solid var(--border)', color: '#94a3b8', textAlign: 'left' }}>
-                        <th style={{ padding: '6px 4px' }}>名前 / 台</th>
+                        <th style={{ padding: '6px 4px' }}>名前 / 店舗 / 台</th>
                         <th style={{ padding: '6px 4px' }}>G数 / 合算</th>
                         <th style={{ padding: '6px 4px', textAlign: 'right' }}>期待割</th>
                         <th style={{ padding: '6px 4px', textAlign: 'right' }}>4以上</th>
@@ -834,6 +1157,7 @@ export default function App() {
                           ? formatProb(m.games, m.big)
                           : formatProb(m.games, m.big + m.reg);
                         const badge = formatConfirmBadge(m.confirmMin);
+                        const stInfo = getStatusInfo(m.status);
                         const sig = res ? getQuantSignal(res.expectedPayout, res.lowSettingProb, m.games) : null;
                         const isSelected = selectedUid === m.uid;
 
@@ -847,18 +1171,25 @@ export default function App() {
                             style={{
                               borderBottom: '1px solid #1e293b',
                               background: isSelected ? 'rgba(56,189,248,0.14)' : 'transparent',
+                              opacity: m.status === 'done' ? 0.6 : 1,
                               cursor: 'pointer',
                             }}
                           >
                             <td style={{ padding: '8px 4px' }}>
-                              <div style={{ fontWeight: 700 }}>
-                                {m.name} {m.unitNo ? `#${m.unitNo}` : ''}
+                              <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                                <span>{m.name}</span>
+                                <span
+                                  className="status-badge"
+                                  style={{ color: stInfo.color, background: stInfo.bg }}
+                                >
+                                  {stInfo.label}
+                                </span>
+                                {m.store && <span className="store-badge">{m.store}</span>}
                                 {badge && (
                                   <span
                                     style={{
-                                      marginLeft: '4px',
-                                      fontSize: '0.64rem',
-                                      padding: '1px 5px',
+                                      fontSize: '0.62rem',
+                                      padding: '1px 4px',
                                       borderRadius: '4px',
                                       background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
                                       color: '#fff',
@@ -872,13 +1203,16 @@ export default function App() {
                                 className="muted"
                                 style={{
                                   fontSize: '0.66rem',
-                                  maxWidth: '115px',
+                                  maxWidth: '140px',
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
                                   whiteSpace: 'nowrap',
                                 }}
                               >
-                                {m.machine}
+                                {m.machine} {m.unitNo ? `#${m.unitNo}` : ''}
+                                {m.status === 'break' && m.breakStart
+                                  ? ` (戻${calcReturnHHMM(m.breakStart, m.breakMins)})`
+                                  : ''}
                               </div>
                             </td>
                             <td style={{ padding: '8px 4px', whiteSpace: 'nowrap' }}>
@@ -937,11 +1271,13 @@ export default function App() {
                       : formatProb(m.games, m.big + m.reg);
                     const isSelected = selectedUid === m.uid;
                     const badge = formatConfirmBadge(m.confirmMin);
+                    const stInfo = getStatusInfo(m.status);
 
                     return (
                       <div
                         key={m.uid}
                         className={`mini-card ${m.uid === uid ? 'mine' : ''} ${isSelected ? 'selected' : ''}`}
+                        style={{ opacity: m.status === 'done' ? 0.65 : 1 }}
                         onClick={() => {
                           vibrateTap();
                           setSelectedUid(isSelected ? null : m.uid);
@@ -966,12 +1302,15 @@ export default function App() {
                               {badge}
                             </span>
                           ) : (
-                            <span className="muted" style={{ fontSize: '0.7rem' }}>
-                              {isSelected ? '▲' : '▼'}
+                            <span className="status-badge" style={{ color: stInfo.color, background: stInfo.bg }}>
+                              {stInfo.label}
                             </span>
                           )}
                         </div>
-                        <div className="mini-machine">{m.machine}</div>
+                        <div className="mini-machine">
+                          {m.store ? `[${m.store}] ` : ''}
+                          {m.machine}
+                        </div>
                         <div className="mini-stats">
                           <span>
                             {m.games}G <span style={{ color: '#34d399' }}>{probText}</span>
@@ -1003,7 +1342,8 @@ export default function App() {
                   <div className="card" style={{ borderColor: '#38bdf8' }}>
                     <div className="row space-between mb-8">
                       <strong>
-                        {selectedMember.name}：{selectedMember.machine}{' '}
+                        {selectedMember.name}
+                        {selectedMember.store ? ` [${selectedMember.store}]` : ''}：{selectedMember.machine}{' '}
                         {selectedMember.unitNo ? `#${selectedMember.unitNo}` : ''}
                         {badge && (
                           <span
@@ -1146,7 +1486,6 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* 期待割偏差バー */}
                           <div style={{ marginBottom: '10px' }}>
                             <div className="row space-between" style={{ fontSize: '0.66rem', color: '#94a3b8', marginBottom: '3px' }}>
                               <span>95%</span>
@@ -1165,7 +1504,6 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* 設定別ヒストグラム（正式表記：設定1〜設定6） */}
                           <div
                             style={{
                               display: 'grid',
@@ -1216,7 +1554,6 @@ export default function App() {
                             })}
                           </div>
 
-                          {/* サンプル信頼度バー */}
                           <div className="row space-between" style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
                             <span>サンプル収束度 ({selectedMember.games}G / 4,000G目安)</span>
                             <span>{confidencePct}%</span>
@@ -1225,7 +1562,6 @@ export default function App() {
                             <div style={{ width: `${confidencePct}%`, height: '100%', background: '#38bdf8' }} />
                           </div>
 
-                          {/* モンテカルロ収支予測（残りG数切替付き） */}
                           <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #1e293b' }}>
                             <div className="row space-between mb-8">
                               <div className="row" style={{ gap: '4px' }}>
@@ -1293,9 +1629,30 @@ export default function App() {
                   </div>
                 );
               })()}
+
+              {/* ルーム開設者限定：本日の稼働まとめコピー */}
+              {isRoomCreator && (
+                <button
+                  className="btn-sm"
+                  style={{ width: '100%', marginTop: '4px', background: '#1e293b' }}
+                  onClick={handleCopySummary}
+                >
+                  {summaryCopied ? '✅ 本日のまとめをコピーしました' : '📋 本日の稼働まとめをコピー（開設者限定）'}
+                </button>
+              )}
             </>
+          ) : activeTab === 'vacant' ? (
+            /* 空き台候補ボードタブ */
+            <VacantBoard
+              roomId={joinedRoom}
+              userName={name}
+              defaultStore={store}
+              prior={prior}
+              units={vacantUnits}
+              onVibrate={vibrateTap}
+            />
           ) : (
-            /* チャットタブ */
+            /* チャットタブ（開閉式スタンプドロワー） */
             <div className="chat-box">
               <div className="chat-header row space-between">
                 <span>💬 ライブチャット ({joinedRoom})</span>
@@ -1306,7 +1663,7 @@ export default function App() {
               <div className="chat-list">
                 {visibleMessages.length === 0 ? (
                   <div className="muted" style={{ textAlign: 'center', marginTop: '24px' }}>
-                    下のスタンプやコメントで状況を共有しましょう
+                    下の 😀 ボタンからスタンプを送るか、コメントを入力してください
                   </div>
                 ) : (
                   visibleMessages.map((msg) => {
@@ -1345,35 +1702,42 @@ export default function App() {
                 <div ref={chatEndRef} />
               </div>
 
-              {/* スマホ横幅完全収容スタンプ（確定4列 ＋ 通常3列×2行） */}
-              <div style={{ padding: '8px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
-                  {CONFIRM_STAMPS.map((cs) => (
-                    <button
-                      key={cs.label}
-                      className="stamp-btn"
-                      style={{ width: '100%', borderColor: '#f59e0b', color: '#fde68a', textAlign: 'center', whiteSpace: 'nowrap' }}
-                      onClick={() => handleConfirmStamp(cs.label, cs.minSetting)}
-                    >
-                      {cs.short}
-                    </button>
-                  ))}
+              {/* 開閉式スタンプドロワー（16種） */}
+              {showStamps && (
+                <div className="stamp-drawer">
+                  <div className="muted" style={{ fontSize: '0.68rem' }}>確定報告（ベイズ連動）</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                    {CONFIRM_STAMPS.map((cs) => (
+                      <button
+                        key={cs.label}
+                        className="stamp-btn"
+                        style={{ borderColor: '#f59e0b', color: '#fde68a' }}
+                        onClick={() => handleConfirmStamp(cs.label, cs.minSetting)}
+                      >
+                        {cs.short}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="muted" style={{ fontSize: '0.68rem' }}>リアクション</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                    {REACTION_STAMPS.map((st) => (
+                      <button key={st} className="stamp-btn" onClick={() => handleSendMessage(st)}>
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="muted" style={{ fontSize: '0.68rem' }}>連絡</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                    {CONTACT_STAMPS.map((st) => (
+                      <button key={st} className="stamp-btn" onClick={() => handleSendMessage(st)}>
+                        {st}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
-                  {QUICK_STAMPS.map((stamp) => (
-                    <button
-                      key={stamp}
-                      className="stamp-btn"
-                      style={{ width: '100%', textAlign: 'center', whiteSpace: 'nowrap' }}
-                      onClick={() => handleSendMessage(stamp)}
-                    >
-                      {stamp}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              )}
 
-              {/* 宛先選択 ＋ テキスト入力欄 */}
+              {/* 宛先選択 ＋ スタンプ開閉ボタン ＋ テキスト入力 */}
               <form
                 className="chat-input-row"
                 onSubmit={(e) => {
@@ -1381,14 +1745,31 @@ export default function App() {
                   handleSendMessage();
                 }}
               >
+                <button
+                  type="button"
+                  className="btn-sm"
+                  style={{
+                    minWidth: '42px',
+                    minHeight: '44px',
+                    fontSize: '1.1rem',
+                    padding: '4px',
+                    background: showStamps ? '#0284c7' : undefined,
+                  }}
+                  onClick={() => {
+                    vibrateTap();
+                    setShowStamps((v) => !v);
+                  }}
+                >
+                  😀
+                </button>
                 <select
                   value={chatTargetUid}
                   onChange={(e) => setChatTargetUid(e.target.value)}
                   style={{
                     width: 'auto',
-                    maxWidth: '96px',
-                    padding: '6px',
-                    fontSize: '0.78rem',
+                    maxWidth: '86px',
+                    padding: '6px 4px',
+                    fontSize: '0.76rem',
                     borderColor: chatTargetUid !== 'ALL' ? '#a855f7' : undefined,
                   }}
                 >
@@ -1401,7 +1782,7 @@ export default function App() {
                 </select>
                 <input
                   type="text"
-                  placeholder={chatTargetUid === 'ALL' ? '全員へコメント...' : '個別メッセージ...'}
+                  placeholder={chatTargetUid === 'ALL' ? '全員へ...' : '個別...'}
                   value={chatText}
                   onChange={(e) => setChatText(e.target.value)}
                 />
@@ -1410,7 +1791,7 @@ export default function App() {
                   style={{
                     background: chatTargetUid === 'ALL' ? 'linear-gradient(180deg, #0ea5e9, #0284c7)' : '#7c3aed',
                     whiteSpace: 'nowrap',
-                    padding: '8px 14px',
+                    padding: '8px 12px',
                   }}
                 >
                   送信
