@@ -30,6 +30,8 @@ interface ChatMessage {
   uid: string;
   name: string;
   text: string;
+  toUid?: string;
+  toName?: string;
   createdAt: Timestamp | null;
 }
 
@@ -39,21 +41,20 @@ const PRIOR_LABELS: { mode: PriorMode; label: string }[] = [
   { mode: 'flat', label: '均等' },
 ];
 
-const CONFIRM_STAMPS: { label: string; minSetting: number }[] = [
-  { label: '🥉 2以上確', minSetting: 2 },
-  { label: '🏆 4以上確', minSetting: 4 },
-  { label: '🔥 5以上確', minSetting: 5 },
-  { label: '🌈 6確！', minSetting: 6 },
+const CONFIRM_STAMPS: { label: string; short: string; minSetting: number }[] = [
+  { label: '🥉 2以上確', short: '🥉 2+確', minSetting: 2 },
+  { label: '🏆 4以上確', short: '🏆 4+確', minSetting: 4 },
+  { label: '🔥 5以上確', short: '🔥 5+確', minSetting: 5 },
+  { label: '🌈 6確！', short: '🌈 6確', minSetting: 6 },
 ];
 
 const QUICK_STAMPS = [
-  '🎉 当たり！',
+  '🎉 当たり',
   '😆 順調',
-  '😭 ハマり中…',
-  '👀 周囲強め',
+  '😭 ハマり',
+  '👀 周囲強',
   '🤔 移動検討',
-  '☕ 休憩・飯',
-  '👍 了解！',
+  '👍 了解',
 ];
 
 function generateRoomCode(): string {
@@ -88,7 +89,20 @@ function formatConfirmBadge(confirmMin: number): string {
   return '';
 }
 
-function renderBayesBlock(
+function getQuantSignal(expectedPayout: number, lowSettingProb: number, games: number) {
+  if (games < 300) {
+    return { label: 'データ不足', color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' };
+  }
+  if (expectedPayout >= 102.0 || lowSettingProb <= 20) {
+    return { label: '続行推奨', color: '#34d399', bg: 'rgba(16,185,129,0.18)' };
+  }
+  if (expectedPayout >= 100.0) {
+    return { label: '様子見', color: '#fbbf24', bg: 'rgba(245,158,11,0.18)' };
+  }
+  return { label: '見切り検討', color: '#f87171', bg: 'rgba(244,63,94,0.18)' };
+}
+
+function renderQuantPanel(
   machineName: string,
   games: number,
   big: number,
@@ -102,38 +116,126 @@ function renderBayesBlock(
   const res = estimateSettings(spec, games, big, reg, { prior, allowedSettings });
   if (!res) return null;
 
+  const signal = getQuantSignal(res.expectedPayout, res.lowSettingProb, games);
+  const confidencePct = Math.min(100, Math.round((games / 4000) * 100));
+  // 期待割ゲージ（95%〜115%を0〜100%にマッピング、100%ラインは25%位置）
+  const gaugePct = Math.min(100, Math.max(0, ((res.expectedPayout - 95) / 20) * 100));
+  const maxProb = Math.max(...res.probs);
+
   return (
-    <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
-      <div className="row space-between" style={{ fontSize: '0.78rem', marginBottom: '5px' }}>
-        <span className="muted">
-          期待割{' '}
-          <strong style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
-            {res.expectedPayout.toFixed(1)}%
-          </strong>
+    <div
+      style={{
+        marginTop: '10px',
+        padding: '10px',
+        borderRadius: '8px',
+        background: '#0b1120',
+        border: '1px solid #1e293b',
+      }}
+    >
+      {/* ヘッダー：クオンツ判定シグナル */}
+      <div className="row space-between" style={{ marginBottom: '8px' }}>
+        <span style={{ fontSize: '0.72rem', letterSpacing: '0.06em', color: '#38bdf8', fontWeight: 700 }}>
+          QUANT ANALYSIS ({prior.toUpperCase()})
         </span>
-        <span className="muted">
-          4以上: <strong>{res.setting4PlusProb.toFixed(1)}%</strong> / 5・6:{' '}
-          <strong style={{ color: res.highSettingProb >= 40 ? '#34d399' : '#f8fafc' }}>
-            {res.highSettingProb.toFixed(1)}%
-          </strong>
+        <span
+          style={{
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            padding: '2px 8px',
+            borderRadius: '999px',
+            color: signal.color,
+            background: signal.bg,
+            border: `1px solid ${signal.color}`,
+          }}
+        >
+          {signal.label}
         </span>
       </div>
+
+      {/* 4大クオンツ指標 */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, 1fr)',
+          gap: '4px',
+          marginBottom: '8px',
+          textAlign: 'center',
+        }}
+      >
+        <div style={{ background: '#111827', padding: '5px 2px', borderRadius: '6px' }}>
+          <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>期待割</div>
+          <div style={{ fontSize: '0.82rem', fontWeight: 700, color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+            {res.expectedPayout.toFixed(1)}%
+          </div>
+        </div>
+        <div style={{ background: '#111827', padding: '5px 2px', borderRadius: '6px' }}>
+          <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>期待設定</div>
+          <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#f8fafc' }}>
+            {res.expectedSetting.toFixed(2)}
+          </div>
+        </div>
+        <div style={{ background: '#111827', padding: '5px 2px', borderRadius: '6px' }}>
+          <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>4以上率</div>
+          <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fbbf24' }}>
+            {res.setting4PlusProb.toFixed(1)}%
+          </div>
+        </div>
+        <div style={{ background: '#111827', padding: '5px 2px', borderRadius: '6px' }}>
+          <div style={{ fontSize: '0.62rem', color: '#94a3b8' }}>低設定残存</div>
+          <div style={{ fontSize: '0.82rem', fontWeight: 700, color: res.lowSettingProb >= 50 ? '#f87171' : '#38bdf8' }}>
+            {res.lowSettingProb.toFixed(1)}%
+          </div>
+        </div>
+      </div>
+
+      {/* 期待割偏差バー（100%ボーダー線付き） */}
+      <div style={{ marginBottom: '8px' }}>
+        <div className="row space-between" style={{ fontSize: '0.65rem', color: '#94a3b8', marginBottom: '2px' }}>
+          <span>95%</span>
+          <span>損益分岐 100%</span>
+          <span>115%</span>
+        </div>
+        <div style={{ position: 'relative', height: '8px', background: '#1e293b', borderRadius: '4px', overflow: 'hidden' }}>
+          <div
+            style={{
+              width: `${gaugePct}%`,
+              height: '100%',
+              background: res.expectedPayout >= 100 ? 'linear-gradient(90deg, #0284c7, #10b981)' : '#f43f5e',
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              left: '25%',
+              top: 0,
+              bottom: 0,
+              width: '2px',
+              background: '#f8fafc',
+            }}
+          />
+        </div>
+      </div>
+
+      {/* 設定別事後確率ヒストグラム */}
       <div
         style={{
           display: 'grid',
           gridTemplateColumns: `repeat(${res.settings.length}, 1fr)`,
           gap: '4px',
+          marginBottom: '8px',
         }}
       >
         {res.probs.map((p, idx) => {
           const st = res.settings[idx];
+          const isPeak = p === maxProb && p > 0;
           return (
             <div key={st} style={{ textAlign: 'center', fontSize: '0.68rem' }}>
               <div
                 style={{
-                  height: '22px',
+                  height: '32px',
                   background: '#0f172a',
                   borderRadius: '4px',
+                  border: isPeak ? '1px solid #38bdf8' : '1px solid #1e293b',
                   display: 'flex',
                   alignItems: 'flex-end',
                   overflow: 'hidden',
@@ -142,17 +244,28 @@ function renderBayesBlock(
                 <div
                   style={{
                     width: '100%',
-                    height: `${p <= 0 ? 0 : Math.min(100, Math.max(4, p))}%`,
+                    height: `${p <= 0 ? 0 : Math.min(100, Math.max(5, p))}%`,
                     background:
                       st >= 5 ? '#10b981' : st >= 4 ? '#f59e0b' : st >= 3 ? '#38bdf8' : '#64748b',
                   }}
                 />
               </div>
-              <div className="muted">設{st}</div>
-              <div>{p.toFixed(0)}%</div>
+              <div className="muted" style={{ fontWeight: isPeak ? 700 : 400, color: isPeak ? '#38bdf8' : undefined }}>
+                設{st}
+              </div>
+              <div style={{ fontWeight: isPeak ? 700 : 400 }}>{p.toFixed(0)}%</div>
             </div>
           );
         })}
+      </div>
+
+      {/* サンプル信頼度バー */}
+      <div className="row space-between" style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
+        <span>サンプル収束度 ({games}G / 4,000G目安)</span>
+        <span>{confidencePct}%</span>
+      </div>
+      <div style={{ height: '4px', background: '#1e293b', borderRadius: '2px', marginTop: '2px', overflow: 'hidden' }}>
+        <div style={{ width: `${confidencePct}%`, height: '100%', background: '#38bdf8' }} />
       </div>
     </div>
   );
@@ -171,6 +284,7 @@ export default function App() {
   });
 
   const [prior, setPrior] = useState<PriorMode>('strict');
+  const [viewMode, setViewMode] = useState<'card' | 'table'>('card');
   const [name, setName] = useState<string>(() => localStorage.getItem('sl_nickname') || '');
   const [machine, setMachine] = useState<string>(MACHINE_SPECS[0].name);
   const [unitNo, setUnitNo] = useState<string>('');
@@ -182,6 +296,7 @@ export default function App() {
   const [members, setMembers] = useState<MemberStatus[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatText, setChatText] = useState<string>('');
+  const [chatTargetUid, setChatTargetUid] = useState<string>('ALL');
   const [copied, setCopied] = useState<boolean>(false);
 
   const [showMyInput, setShowMyInput] = useState<boolean>(false);
@@ -191,14 +306,12 @@ export default function App() {
   const currentSpec = getMachineSpec(machine) || MACHINE_SPECS[0];
   const isAT = currentSpec.type === 'AT';
 
-  // 1. 起動時に匿名認証
   useEffect(() => {
     ensureAuth()
       .then((id) => setUid(id))
       .catch((err) => setAuthError(`認証エラー: ${err.message}`));
   }, []);
 
-  // 2. ルーム設定（事前分布）のリアルタイム購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
     const roomRef = doc(db, 'rooms', joinedRoom);
@@ -211,7 +324,6 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // 3. メンバー稼働状況のリアルタイム購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
 
@@ -251,14 +363,13 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // 4. ライブチャットのリアルタイム購読（最新50件）
   useEffect(() => {
     if (!uid || !joinedRoom) return;
 
     const q = query(
       collection(db, 'rooms', joinedRoom, 'messages'),
       orderBy('createdAt', 'desc'),
-      limit(50)
+      limit(60)
     );
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const list: ChatMessage[] = [];
@@ -269,6 +380,8 @@ export default function App() {
           uid: d.uid || '',
           name: d.name || '名無し',
           text: d.text || '',
+          toUid: d.toUid || undefined,
+          toName: d.toName || undefined,
           createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
         });
       });
@@ -278,9 +391,13 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
+  const visibleMessages = messages.filter(
+    (msg) => !msg.toUid || msg.toUid === uid || msg.uid === uid
+  );
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [visibleMessages.length]);
 
   const handleChangePrior = async (nextPrior: PriorMode) => {
     setPrior(nextPrior);
@@ -306,26 +423,32 @@ export default function App() {
     );
   };
 
-  const handleSendMessage = async (textToSend?: string) => {
+  const handleSendMessage = async (textToSend?: string, forceAll = false) => {
     const body = (textToSend ?? chatText).trim();
     if (!uid || !joinedRoom || !body) return;
     if (!textToSend) setChatText('');
+
+    const targetMember =
+      !forceAll && chatTargetUid !== 'ALL'
+        ? members.find((m) => m.uid === chatTargetUid)
+        : undefined;
+
     await addDoc(collection(db, 'rooms', joinedRoom, 'messages'), {
       uid,
       name: name.trim() || 'メンバー',
       text: body,
+      ...(targetMember ? { toUid: targetMember.uid, toName: targetMember.name } : {}),
       createdAt: serverTimestamp(),
     });
   };
 
-  // 確定演出スタンプ：チャット送信と同時にベイズ推定フィルタへ反映
   const handleConfirmStamp = async (label: string, minSetting: number) => {
     const nextConfirm = Math.max(confirmMin, minSetting);
     setConfirmMin(nextConfirm);
     const unitTag = unitNo ? ` (#${unitNo})` : '';
     await Promise.all([
       syncMyStatus({ confirmMin: nextConfirm }),
-      handleSendMessage(`${label}${unitTag} 【ベイズ推定へ自動反映】`),
+      handleSendMessage(`${label}${unitTag} 【ベイズ推定へ自動反映】`, true),
     ]);
   };
 
@@ -384,10 +507,12 @@ export default function App() {
     setMessages([]);
     setSelectedUid(null);
     setShowMyInput(false);
+    setChatTargetUid('ALL');
     window.history.replaceState(null, '', window.location.pathname);
   };
 
   const selectedMember = members.find((m) => m.uid === selectedUid) || null;
+  const otherMembers = members.filter((m) => m.uid !== uid);
 
   return (
     <div className="container">
@@ -414,7 +539,6 @@ export default function App() {
       {!uid ? (
         <div className="card muted">Firebase へ接続中...</div>
       ) : !joinedRoom ? (
-        /* ロビー画面 */
         <div className="card">
           <div className="mb-12">
             <label className="label">ニックネーム（仲間に表示されます）</label>
@@ -447,21 +571,20 @@ export default function App() {
           </div>
         </div>
       ) : (
-        /* ライブ稼働ボード ＋ チャット */
         <>
-          {/* ルーム情報 ＋ 事前分布切替 ＋ 入力パネル開閉 */}
+          {/* コントロールバー：事前分布 ＋ 表示切替 ＋ 入力開閉 */}
           <div className="row space-between mb-8" style={{ flexWrap: 'wrap', gap: '6px' }}>
             <div className="row" style={{ gap: '4px' }}>
-              <span className="muted" style={{ marginRight: '4px' }}>
-                <strong>{joinedRoom}</strong> ({members.length}人)
+              <span className="muted" style={{ fontSize: '0.78rem', marginRight: '2px' }}>
+                <strong>{joinedRoom}</strong>({members.length})
               </span>
               {PRIOR_LABELS.map((p) => (
                 <button
                   key={p.mode}
                   className="btn-sm"
                   style={{
-                    padding: '4px 8px',
-                    fontSize: '0.72rem',
+                    padding: '4px 7px',
+                    fontSize: '0.7rem',
                     background: prior === p.mode ? '#0284c7' : '#1e293b',
                     border: '1px solid var(--border)',
                   }}
@@ -471,13 +594,31 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <button
-              className="btn-sm"
-              style={{ background: showMyInput ? '#475569' : '#0284c7' }}
-              onClick={() => setShowMyInput((v) => !v)}
-            >
-              {showMyInput ? '入力を閉じる ▲' : '✏️ 自分の台を入力'}
-            </button>
+            <div className="row" style={{ gap: '4px' }}>
+              <button
+                className="btn-sm"
+                style={{
+                  padding: '4px 8px',
+                  fontSize: '0.72rem',
+                  background: viewMode === 'table' ? '#7c3aed' : '#1e293b',
+                  border: '1px solid var(--border)',
+                }}
+                onClick={() => setViewMode((v) => (v === 'card' ? 'table' : 'card'))}
+              >
+                {viewMode === 'card' ? '📋 一覧表' : '🗂 カード'}
+              </button>
+              <button
+                className="btn-sm"
+                style={{
+                  padding: '4px 8px',
+                  fontSize: '0.72rem',
+                  background: showMyInput ? '#475569' : '#0284c7',
+                }}
+                onClick={() => setShowMyInput((v) => !v)}
+              >
+                {showMyInput ? '閉じる ▲' : '✏️ 入力'}
+              </button>
+            </div>
           </div>
 
           {/* 自分の台 入力パネル（開閉式） */}
@@ -577,7 +718,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* 確定演出フィルタ手動設定（誤タップ解除用） */}
               <div className="row space-between">
                 <div className="row" style={{ flex: 1 }}>
                   <span className="muted" style={{ whiteSpace: 'nowrap' }}>確定:</span>
@@ -615,75 +755,178 @@ export default function App() {
             </div>
           )}
 
-          {/* 仲間の稼働状態ミニカード */}
-          <div className="mini-grid">
-            {members.map((m) => {
-              const spec = getMachineSpec(m.machine);
-              const mIsAT = spec?.type === 'AT';
-              const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
-              const res = estimateSettings(spec, m.games, m.big, m.reg, {
-                prior,
-                allowedSettings: allowed,
-              });
-              const probText = mIsAT
-                ? formatProb(m.games, m.big)
-                : formatProb(m.games, m.big + m.reg);
-              const isSelected = selectedUid === m.uid;
-              const badge = formatConfirmBadge(m.confirmMin);
+          {/* メンバー稼働状況：カード表示 or 全員一覧表 */}
+          {viewMode === 'table' ? (
+            <div className="card" style={{ padding: '8px', overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border)', color: '#94a3b8', textAlign: 'left' }}>
+                    <th style={{ padding: '4px' }}>名前/台</th>
+                    <th style={{ padding: '4px' }}>G数 / 合算</th>
+                    <th style={{ padding: '4px', textAlign: 'right' }}>期待割</th>
+                    <th style={{ padding: '4px', textAlign: 'right' }}>4以上</th>
+                    <th style={{ padding: '4px', textAlign: 'center' }}>判定</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members.map((m) => {
+                    const spec = getMachineSpec(m.machine);
+                    const mIsAT = spec?.type === 'AT';
+                    const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
+                    const res = estimateSettings(spec, m.games, m.big, m.reg, {
+                      prior,
+                      allowedSettings: allowed,
+                    });
+                    const probText = mIsAT
+                      ? formatProb(m.games, m.big)
+                      : formatProb(m.games, m.big + m.reg);
+                    const badge = formatConfirmBadge(m.confirmMin);
+                    const sig = res ? getQuantSignal(res.expectedPayout, res.lowSettingProb, m.games) : null;
+                    const isSelected = selectedUid === m.uid;
 
-              return (
-                <div
-                  key={m.uid}
-                  className={`mini-card ${m.uid === uid ? 'mine' : ''} ${isSelected ? 'selected' : ''}`}
-                  onClick={() => setSelectedUid(isSelected ? null : m.uid)}
-                >
-                  <div className="row space-between">
-                    <div className="mini-name">
-                      {m.name} {m.unitNo ? `#${m.unitNo}` : ''}
-                    </div>
-                    {badge ? (
-                      <span
+                    return (
+                      <tr
+                        key={m.uid}
+                        onClick={() => setSelectedUid(isSelected ? null : m.uid)}
                         style={{
-                          fontSize: '0.65rem',
-                          fontWeight: 700,
-                          padding: '1px 5px',
-                          borderRadius: '4px',
-                          background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
-                          color: '#fff',
-                          flexShrink: 0,
+                          borderBottom: '1px solid #1e293b',
+                          background: isSelected ? 'rgba(56,189,248,0.12)' : 'transparent',
+                          cursor: 'pointer',
                         }}
                       >
-                        {badge}
-                      </span>
-                    ) : (
-                      <span className="muted" style={{ fontSize: '0.7rem' }}>
-                        {isSelected ? '▲' : '▼'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mini-machine">{m.machine}</div>
-                  <div className="mini-stats">
-                    <span>
-                      {m.games}G <span style={{ color: '#34d399' }}>{probText}</span>
-                    </span>
-                    {res && (
-                      <span style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
-                        {res.expectedPayout.toFixed(1)}%
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                        <td style={{ padding: '6px 4px' }}>
+                          <div style={{ fontWeight: 700 }}>
+                            {m.name} {m.unitNo ? `#${m.unitNo}` : ''}
+                            {badge && (
+                              <span
+                                style={{
+                                  marginLeft: '4px',
+                                  fontSize: '0.62rem',
+                                  padding: '1px 4px',
+                                  borderRadius: '3px',
+                                  background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
+                                  color: '#fff',
+                                }}
+                              >
+                                {badge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="muted" style={{ fontSize: '0.65rem', maxWidth: '110px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {m.machine}
+                          </div>
+                        </td>
+                        <td style={{ padding: '6px 4px', whiteSpace: 'nowrap' }}>
+                          <div>{m.games}G</div>
+                          <div style={{ color: '#34d399', fontSize: '0.68rem' }}>{probText}</div>
+                        </td>
+                        <td
+                          style={{
+                            padding: '6px 4px',
+                            textAlign: 'right',
+                            fontWeight: 700,
+                            color: res && res.expectedPayout >= 100 ? '#34d399' : '#f87171',
+                          }}
+                        >
+                          {res ? `${res.expectedPayout.toFixed(1)}%` : '---'}
+                        </td>
+                        <td style={{ padding: '6px 4px', textAlign: 'right', color: '#fbbf24' }}>
+                          {res ? `${res.setting4PlusProb.toFixed(0)}%` : '---'}
+                        </td>
+                        <td style={{ padding: '6px 4px', textAlign: 'center' }}>
+                          {sig ? (
+                            <span
+                              style={{
+                                fontSize: '0.64rem',
+                                padding: '2px 5px',
+                                borderRadius: '4px',
+                                color: sig.color,
+                                background: sig.bg,
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {sig.label}
+                            </span>
+                          ) : (
+                            '---'
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="mini-grid">
+              {members.map((m) => {
+                const spec = getMachineSpec(m.machine);
+                const mIsAT = spec?.type === 'AT';
+                const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
+                const res = estimateSettings(spec, m.games, m.big, m.reg, {
+                  prior,
+                  allowedSettings: allowed,
+                });
+                const probText = mIsAT
+                  ? formatProb(m.games, m.big)
+                  : formatProb(m.games, m.big + m.reg);
+                const isSelected = selectedUid === m.uid;
+                const badge = formatConfirmBadge(m.confirmMin);
 
-          {/* タップしたメンバーの詳細展開パネル */}
+                return (
+                  <div
+                    key={m.uid}
+                    className={`mini-card ${m.uid === uid ? 'mine' : ''} ${isSelected ? 'selected' : ''}`}
+                    onClick={() => setSelectedUid(isSelected ? null : m.uid)}
+                  >
+                    <div className="row space-between">
+                      <div className="mini-name">
+                        {m.name} {m.unitNo ? `#${m.unitNo}` : ''}
+                      </div>
+                      {badge ? (
+                        <span
+                          style={{
+                            fontSize: '0.65rem',
+                            fontWeight: 700,
+                            padding: '1px 5px',
+                            borderRadius: '4px',
+                            background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
+                            color: '#fff',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {badge}
+                        </span>
+                      ) : (
+                        <span className="muted" style={{ fontSize: '0.7rem' }}>
+                          {isSelected ? '▲' : '▼'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mini-machine">{m.machine}</div>
+                    <div className="mini-stats">
+                      <span>
+                        {m.games}G <span style={{ color: '#34d399' }}>{probText}</span>
+                      </span>
+                      {res && (
+                        <span style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+                          {res.expectedPayout.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* タップしたメンバーの詳細 ＋ クオンツ分析ダッシュボード */}
           {selectedMember && (() => {
             const spec = getMachineSpec(selectedMember.machine);
             const mIsAT = spec?.type === 'AT';
             const badge = formatConfirmBadge(selectedMember.confirmMin);
             return (
-              <div className="card" style={{ borderColor: '#fbbf24' }}>
+              <div className="card" style={{ borderColor: '#38bdf8' }}>
                 <div className="row space-between mb-8">
                   <strong>
                     {selectedMember.name}：{selectedMember.machine}{' '}
@@ -754,7 +997,7 @@ export default function App() {
                   </div>
                 )}
 
-                {renderBayesBlock(
+                {renderQuantPanel(
                   selectedMember.machine,
                   selectedMember.games,
                   selectedMember.big,
@@ -766,21 +1009,48 @@ export default function App() {
             );
           })()}
 
-          {/* 下段：LINE風ライブチャット */}
+          {/* 下段：LINE風ライブチャット（個別DM対応＋スマホ最適化スタンプ） */}
           <div className="chat-box">
-            <div className="chat-header">💬 ライブチャット</div>
+            <div className="chat-header row space-between">
+              <span>💬 ライブチャット</span>
+              {chatTargetUid !== 'ALL' && (
+                <span style={{ fontSize: '0.7rem', color: '#c084fc' }}>🔒 個別送信モード</span>
+              )}
+            </div>
             <div className="chat-list">
-              {messages.length === 0 ? (
+              {visibleMessages.length === 0 ? (
                 <div className="muted" style={{ textAlign: 'center', marginTop: '20px' }}>
                   下のスタンプやコメントで状況を共有しましょう
                 </div>
               ) : (
-                messages.map((msg) => {
+                visibleMessages.map((msg) => {
                   const isMine = msg.uid === uid;
+                  const isPrivate = Boolean(msg.toUid);
                   return (
                     <div key={msg.id} className={`msg-row ${isMine ? 'mine' : 'other'}`}>
-                      {!isMine && <div className="msg-sender">{msg.name}</div>}
-                      <div className="msg-bubble">{msg.text}</div>
+                      {!isMine && (
+                        <div className="msg-sender">
+                          {msg.name}
+                          {isPrivate && (
+                            <span style={{ color: '#c084fc', marginLeft: '4px' }}>🔒 あなた宛</span>
+                          )}
+                        </div>
+                      )}
+                      {isMine && isPrivate && (
+                        <div className="msg-sender" style={{ color: '#c084fc', textAlign: 'right' }}>
+                          🔒 {msg.toName} 宛
+                        </div>
+                      )}
+                      <div
+                        className="msg-bubble"
+                        style={
+                          isPrivate
+                            ? { border: '1px solid #a855f7', background: isMine ? '#4c1d95' : '#2e1065' }
+                            : undefined
+                        }
+                      >
+                        {msg.text}
+                      </div>
                       <div className="msg-time">{formatTime(msg.createdAt)}</div>
                     </div>
                   );
@@ -789,46 +1059,88 @@ export default function App() {
               <div ref={chatEndRef} />
             </div>
 
-            {/* ワンタップスタンプ（確定連動スタンプ＋通常リアクション） */}
-            <div className="stamp-bar">
-              {CONFIRM_STAMPS.map((cs) => (
-                <button
-                  key={cs.label}
-                  className="stamp-btn"
-                  style={{ borderColor: '#f59e0b', color: '#fde68a' }}
-                  onClick={() => handleConfirmStamp(cs.label, cs.minSetting)}
-                >
-                  {cs.label}
-                </button>
-              ))}
-              {QUICK_STAMPS.map((stamp) => (
-                <button
-                  key={stamp}
-                  className="stamp-btn"
-                  onClick={() => handleSendMessage(stamp)}
-                >
-                  {stamp}
-                </button>
-              ))}
+            {/* スマホ横幅完全収容スタンプ（確定4列 ＋ 通常3列×2行） */}
+            <div style={{ padding: '6px 8px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px' }}>
+                {CONFIRM_STAMPS.map((cs) => (
+                  <button
+                    key={cs.label}
+                    className="stamp-btn"
+                    style={{
+                      width: '100%',
+                      padding: '5px 2px',
+                      fontSize: '0.7rem',
+                      borderColor: '#f59e0b',
+                      color: '#fde68a',
+                      textAlign: 'center',
+                      whiteSpace: 'nowrap',
+                    }}
+                    onClick={() => handleConfirmStamp(cs.label, cs.minSetting)}
+                  >
+                    {cs.short}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px' }}>
+                {QUICK_STAMPS.map((stamp) => (
+                  <button
+                    key={stamp}
+                    className="stamp-btn"
+                    style={{
+                      width: '100%',
+                      padding: '5px 2px',
+                      fontSize: '0.72rem',
+                      textAlign: 'center',
+                      whiteSpace: 'nowrap',
+                    }}
+                    onClick={() => handleSendMessage(stamp)}
+                  >
+                    {stamp}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* テキスト入力欄 */}
+            {/* 宛先選択 ＋ テキスト入力欄 */}
             <form
               className="chat-input-row"
+              style={{ gap: '4px' }}
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSendMessage();
               }}
             >
+              <select
+                value={chatTargetUid}
+                onChange={(e) => setChatTargetUid(e.target.value)}
+                style={{
+                  width: 'auto',
+                  maxWidth: '92px',
+                  padding: '6px 4px',
+                  fontSize: '0.74rem',
+                  borderColor: chatTargetUid !== 'ALL' ? '#a855f7' : undefined,
+                }}
+              >
+                <option value="ALL">全員</option>
+                {otherMembers.map((m) => (
+                  <option key={m.uid} value={m.uid}>
+                    🔒 {m.name}
+                  </option>
+                ))}
+              </select>
               <input
                 type="text"
-                placeholder="コメントを入力..."
+                placeholder={chatTargetUid === 'ALL' ? '全員へコメント...' : '個別メッセージ...'}
                 value={chatText}
                 onChange={(e) => setChatText(e.target.value)}
               />
               <button
                 type="submit"
-                style={{ background: '#0284c7', whiteSpace: 'nowrap' }}
+                style={{
+                  background: chatTargetUid === 'ALL' ? '#0284c7' : '#7c3aed',
+                  whiteSpace: 'nowrap',
+                  padding: '6px 12px',
+                }}
               >
                 送信
               </button>
