@@ -12,7 +12,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db, ensureAuth } from './firebase';
-import { estimateSettings, getMachineSpec, MACHINE_SPECS, PriorMode } from './bayes';
+import { estimateSettings, getMachineSpec, MACHINE_SPECS, type PriorMode } from './bayes';
 
 interface MemberStatus {
   uid: string;
