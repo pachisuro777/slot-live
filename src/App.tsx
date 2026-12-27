@@ -39,6 +39,7 @@ interface MemberStatus {
   reg: number;
   confirmMin: number;
   note: string;
+  hideStats?: boolean;
 }
 
 interface ChatMessage {
@@ -185,7 +186,6 @@ export default function App() {
 
   // タブ・表示設定
   const [activeTab, setActiveTab] = useState<'board' | 'vacant' | 'chat'>('board');
-  const [viewMode, setViewMode] = useState<'table' | 'card'>('table');
   const [prior, setPrior] = useState<PriorMode>('strict');
   const [createPrior, setCreatePrior] = useState<PriorMode>('strict');
   const [simGames, setSimGames] = useState<number>(2000);
@@ -208,6 +208,7 @@ export default function App() {
   const [reg, setReg] = useState<number>(0);
   const [confirmMin, setConfirmMin] = useState<number>(0);
   const [note, setNote] = useState<string>('');
+  const [hideStats, setHideStats] = useState<boolean>(false);
 
   // 直接入力用
   const [directMode, setDirectMode] = useState<boolean>(false);
@@ -225,8 +226,11 @@ export default function App() {
   const [chatTargetUid, setChatTargetUid] = useState<string>('ALL');
   const [copied, setCopied] = useState<boolean>(false);
 
-  const [showMyInput, setShowMyInput] = useState<boolean>(false);
+  // パネル開閉状態
+  const [showMyInput, setShowMyInput] = useState<boolean>(true);
   const [showBasicEdit, setShowBasicEdit] = useState<boolean>(false);
+  const [showMyAnalysis, setShowMyAnalysis] = useState<boolean>(false);
+  const [showMemberTable, setShowMemberTable] = useState<boolean>(false);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -346,6 +350,7 @@ export default function App() {
           const mName = data.machine || MACHINE_SPECS[0].name;
           const st: PlayStatus =
             data.status === 'break' || data.status === 'done' ? data.status : 'playing';
+          const hidden = Boolean(data.hideStats);
           list.push({
             uid: docSnap.id,
             name: data.name || '名無し',
@@ -360,6 +365,7 @@ export default function App() {
             reg: Number(data.reg) || 0,
             confirmMin: Number(data.confirmMin) || 0,
             note: data.note || '',
+            hideStats: hidden,
           });
           if (docSnap.id === uid) {
             setStore(data.store || '');
@@ -373,6 +379,7 @@ export default function App() {
             setReg(Number(data.reg) || 0);
             setConfirmMin(Number(data.confirmMin) || 0);
             setNote(data.note || '');
+            setHideStats(hidden);
           }
         });
         list.sort((a, b) => (a.uid === uid ? -1 : b.uid === uid ? 1 : 0));
@@ -541,6 +548,7 @@ export default function App() {
         reg: override?.reg ?? reg,
         confirmMin: override?.confirmMin ?? confirmMin,
         note: override?.note ?? note,
+        hideStats: override?.hideStats ?? hideStats,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -597,16 +605,20 @@ export default function App() {
     if (!window.confirm('ヤメた台の最終結果をチャットに記録し、数値をリセットしますか？')) return;
     vibrateTap();
     if (games > 0) {
-      const spec = getMachineSpec(machine);
-      const allowed = spec ? getAllowedSettings(spec.settings, confirmMin) : undefined;
-      const res = estimateSettings(spec, games, big, reg, { prior, allowedSettings: allowed });
-      const probText = isAT ? formatProb(games, big) : formatProb(games, big + reg);
-      const payoutText = res ? ` / 期待割 ${res.expectedPayout.toFixed(1)}%` : '';
       const unitTag = unitNo ? `#${unitNo} ` : '';
-      await handleSendMessage(
-        `🔄 【台移動】${machine} ${unitTag}ヤメ（${games}G / 合算 ${probText}${payoutText}）`,
-        true
-      );
+      if (hideStats) {
+        await handleSendMessage(`🔄 【台移動】${machine} ${unitTag}ヤメ`, true);
+      } else {
+        const spec = getMachineSpec(machine);
+        const allowed = spec ? getAllowedSettings(spec.settings, confirmMin) : undefined;
+        const res = estimateSettings(spec, games, big, reg, { prior, allowedSettings: allowed });
+        const probText = isAT ? formatProb(games, big) : formatProb(games, big + reg);
+        const payoutText = res ? ` / 期待割 ${res.expectedPayout.toFixed(1)}%` : '';
+        await handleSendMessage(
+          `🔄 【台移動】${machine} ${unitTag}ヤメ（${games}G / 合算 ${probText}${payoutText}）`,
+          true
+        );
+      }
     }
     setGames(0);
     setBig(0);
@@ -622,16 +634,20 @@ export default function App() {
     const lines = [`【Slot Live 稼働まとめ】${today} (ルーム: ${joinedRoom} / 事前分布: ${prior})`];
     if (hallMemo) lines.push(`📌 共有メモ・連絡: ${hallMemo}`);
     for (const m of members) {
+      const storeTag = m.store ? `[${m.store}] ` : '';
+      const unitTag = m.unitNo ? `#${m.unitNo}` : '';
+      const noteTag = m.note ? ` / メモ:${m.note}` : '';
+      if (m.hideStats) {
+        lines.push(`・${m.name} ${storeTag}${m.machine}${unitTag}｜数値ひかえめ${noteTag}`);
+        continue;
+      }
       const spec = getMachineSpec(m.machine);
       const mIsAT = spec?.type === 'AT';
       const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
       const res = estimateSettings(spec, m.games, m.big, m.reg, { prior, allowedSettings: allowed });
       const probText = mIsAT ? formatProb(m.games, m.big) : formatProb(m.games, m.big + m.reg);
       const payout = res ? `${res.expectedPayout.toFixed(1)}%` : '---';
-      const storeTag = m.store ? `[${m.store}] ` : '';
-      const unitTag = m.unitNo ? `#${m.unitNo}` : '';
       const badge = formatConfirmBadge(m.confirmMin);
-      const noteTag = m.note ? ` / メモ:${m.note}` : '';
       lines.push(
         `・${m.name} ${storeTag}${m.machine}${unitTag}｜${m.games}G / ${probText} / 期待割${payout}${badge ? ` (${badge})` : ''}${noteTag}`
       );
@@ -677,6 +693,7 @@ export default function App() {
       reg: 0,
       confirmMin: 0,
       note: '',
+      hideStats: false,
       updatedAt: serverTimestamp(),
     });
   };
@@ -688,7 +705,6 @@ export default function App() {
     localStorage.setItem('sl_nickname', name.trim() || 'メンバー');
     localStorage.setItem('sl_last_room', code);
 
-    // ルームの初期店舗名を取得して自動引き継ぎ
     let inheritedStore = store.trim();
     try {
       const roomSnap = await getDoc(doc(db, 'rooms', code));
@@ -730,17 +746,20 @@ export default function App() {
     setVacantUnits([]);
     setHallMemo('');
     setSelectedUid(null);
-    setShowMyInput(false);
+    setShowMyInput(true);
     setShowBasicEdit(false);
+    setShowMyAnalysis(false);
+    setShowMemberTable(false);
     setChatTargetUid('ALL');
     setActiveTab('board');
     window.history.replaceState(null, '', window.location.pathname);
   };
 
-  // 同一機種の島合算
+  // 同一機種の島合算（数値ひかえめメンバーは除外して逆算を防止）
   const islandSummaries = (() => {
     const map = new Map<string, MemberStatus[]>();
     for (const m of members) {
+      if (m.hideStats) continue;
       const arr = map.get(m.machine) || [];
       arr.push(m);
       map.set(m.machine, arr);
@@ -780,10 +799,378 @@ export default function App() {
     return result;
   })();
 
-  const selectedMember = members.find((m) => m.uid === selectedUid) || null;
-  const otherMembers = members.filter((m) => m.uid !== uid);
-  const isRoomCreator = Boolean(uid && roomCreatorUid && uid === roomCreatorUid);
+  // 自分の台のリアルタイム推定
+  const myAllowed = getAllowedSettings(currentSpec.settings, confirmMin);
+  const myEstimate = estimateSettings(currentSpec, games, big, reg, {
+    prior,
+    allowedSettings: myAllowed,
+  });
+  const myProbText = isAT ? formatProb(games, big) : formatProb(games, big + reg);
+  const mySignal = myEstimate
+    ? getQuantSignal(myEstimate.expectedPayout, myEstimate.lowSettingProb, games)
+    : null;
   const myStatusInfo = getStatusInfo(status);
+
+  const myStatusObj: MemberStatus = {
+    uid,
+    name: name.trim() || '自分',
+    store,
+    status,
+    breakStart,
+    breakMins,
+    machine,
+    unitNo,
+    games,
+    big,
+    reg,
+    confirmMin,
+    note,
+    hideStats,
+  };
+
+  const otherMembers = members.filter((m) => m.uid !== uid);
+  const selectedMember = otherMembers.find((m) => m.uid === selectedUid) || null;
+  const isRoomCreator = Boolean(uid && roomCreatorUid && uid === roomCreatorUid);
+
+  // 詳細 ＋ クオンツ分析ダッシュボードの共通レンダラー
+  const renderDetailCard = (target: MemberStatus, isSelf: boolean, onClose: () => void) => {
+    const spec = getMachineSpec(target.machine);
+    const mIsAT = spec?.type === 'AT';
+    const isHiddenForViewer = !isSelf && Boolean(target.hideStats);
+    const badge = isHiddenForViewer ? '' : formatConfirmBadge(target.confirmMin);
+    const allowed = spec ? getAllowedSettings(spec.settings, target.confirmMin) : undefined;
+    const res = isHiddenForViewer
+      ? null
+      : estimateSettings(spec, target.games, target.big, target.reg, {
+          prior,
+          allowedSettings: allowed,
+        });
+
+    return (
+      <div className="card" style={{ borderColor: '#38bdf8' }}>
+        <div className="row space-between mb-8">
+          <strong>
+            {isSelf ? '自分の詳細分析' : target.name}
+            {target.store ? ` [${target.store}]` : ''}：{target.machine}{' '}
+            {target.unitNo ? `#${target.unitNo}` : ''}
+            {badge && (
+              <span
+                style={{
+                  marginLeft: '6px',
+                  fontSize: '0.7rem',
+                  padding: '2px 6px',
+                  borderRadius: '4px',
+                  background: target.confirmMin >= 6 ? '#10b981' : '#d97706',
+                  color: '#fff',
+                }}
+              >
+                {badge}
+              </span>
+            )}
+          </strong>
+          <button className="btn-sm" onClick={onClose}>
+            閉じる
+          </button>
+        </div>
+
+        {target.note && (
+          <div
+            className="mb-8"
+            style={{
+              fontSize: '0.78rem',
+              color: '#e2e8f0',
+              background: '#0b1120',
+              padding: '6px 10px',
+              borderRadius: '8px',
+              border: '1px solid var(--border)',
+            }}
+          >
+            📝 {target.note}
+          </div>
+        )}
+
+        {isHiddenForViewer ? (
+          <div
+            className="muted"
+            style={{
+              fontSize: '0.78rem',
+              padding: '12px',
+              textAlign: 'center',
+              background: '#0b1120',
+              borderRadius: '8px',
+              border: '1px solid var(--border)',
+            }}
+          >
+            🙈 このメンバーは現在「数値ひかえめ」設定のため、回転数・ボーナス・判定を非表示にしています。
+          </div>
+        ) : (
+          <>
+            {mIsAT ? (
+              <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                <div className="stat-box">
+                  <div className="stat-label">通常時G</div>
+                  <div className="stat-val">{target.games}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">{spec?.hitLabel || '初当り'}</div>
+                  <div className="stat-val" style={{ color: '#fb7185' }}>
+                    {target.big}
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">初当り確率</div>
+                  <div className="stat-val" style={{ color: '#34d399' }}>
+                    {formatProb(target.games, target.big)}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="stat-grid">
+                <div className="stat-box">
+                  <div className="stat-label">総回転</div>
+                  <div className="stat-val">{target.games}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">BIG</div>
+                  <div className="stat-val" style={{ color: '#fb7185' }}>
+                    {target.big} ({formatProb(target.games, target.big)})
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">REG</div>
+                  <div className="stat-val" style={{ color: '#60a5fa' }}>
+                    {target.reg} ({formatProb(target.games, target.reg)})
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">合算</div>
+                  <div className="stat-val" style={{ color: '#34d399' }}>
+                    {formatProb(target.games, target.big + target.reg)}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {spec && res && (() => {
+              const signal = getQuantSignal(res.expectedPayout, res.lowSettingProb, target.games);
+              const confidencePct = Math.min(100, Math.round((target.games / 4000) * 100));
+              const gaugePct = Math.min(100, Math.max(0, ((res.expectedPayout - 95) / 20) * 100));
+              const maxProb = Math.max(...res.probs);
+              const sim = simulateRemainingBalance(spec, res, simGames, 1000);
+              const scaleMax = simGames >= 4000 ? 5000 : 3000;
+              const toPct = (v: number) =>
+                Math.min(100, Math.max(0, ((v + scaleMax) / (scaleMax * 2)) * 100));
+              const fmt = (v: number) => (v > 0 ? `+${v}` : `${v}`);
+
+              return (
+                <div
+                  style={{
+                    marginTop: '10px',
+                    padding: '12px',
+                    borderRadius: '10px',
+                    background: '#0b1120',
+                    border: '1px solid #1e293b',
+                  }}
+                >
+                  <div className="row space-between" style={{ marginBottom: '8px' }}>
+                    <span style={{ fontSize: '0.74rem', letterSpacing: '0.06em', color: '#38bdf8', fontWeight: 700 }}>
+                      QUANT ANALYSIS ({prior.toUpperCase()})
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        color: signal.color,
+                        background: signal.bg,
+                        border: `1px solid ${signal.color}`,
+                      }}
+                    >
+                      {signal.label}
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(4, 1fr)',
+                      gap: '5px',
+                      marginBottom: '10px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
+                      <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>期待割</div>
+                      <div style={{ fontSize: '0.84rem', fontWeight: 700, color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+                        {res.expectedPayout.toFixed(1)}%
+                      </div>
+                    </div>
+                    <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
+                      <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>期待設定</div>
+                      <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#f8fafc' }}>
+                        {res.expectedSetting.toFixed(2)}
+                      </div>
+                    </div>
+                    <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
+                      <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>4以上率</div>
+                      <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#fbbf24' }}>
+                        {res.setting4PlusProb.toFixed(1)}%
+                      </div>
+                    </div>
+                    <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
+                      <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>低設定残存</div>
+                      <div style={{ fontSize: '0.84rem', fontWeight: 700, color: res.lowSettingProb >= 50 ? '#f87171' : '#38bdf8' }}>
+                        {res.lowSettingProb.toFixed(1)}%
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ marginBottom: '10px' }}>
+                    <div className="row space-between" style={{ fontSize: '0.66rem', color: '#94a3b8', marginBottom: '3px' }}>
+                      <span>95%</span>
+                      <span>損益分岐 100%</span>
+                      <span>115%</span>
+                    </div>
+                    <div style={{ position: 'relative', height: '8px', background: '#1e293b', borderRadius: '4px', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${gaugePct}%`,
+                          height: '100%',
+                          background: res.expectedPayout >= 100 ? 'linear-gradient(90deg, #0284c7, #10b981)' : '#f43f5e',
+                        }}
+                      />
+                      <div style={{ position: 'absolute', left: '25%', top: 0, bottom: 0, width: '2px', background: '#f8fafc' }} />
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: `repeat(${res.settings.length}, 1fr)`,
+                      gap: '4px',
+                      marginBottom: '10px',
+                    }}
+                  >
+                    {res.probs.map((p, idx) => {
+                      const st = res.settings[idx];
+                      const isPeak = p === maxProb && p > 0;
+                      return (
+                        <div key={st} style={{ textAlign: 'center', fontSize: '0.68rem' }}>
+                          <div
+                            style={{
+                              height: '36px',
+                              background: '#0f172a',
+                              borderRadius: '4px',
+                              border: isPeak ? '1px solid #38bdf8' : '1px solid #1e293b',
+                              display: 'flex',
+                              alignItems: 'flex-end',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: '100%',
+                                height: `${p <= 0 ? 0 : Math.min(100, Math.max(5, p))}%`,
+                                background:
+                                  st >= 5 ? '#10b981' : st >= 4 ? '#f59e0b' : st >= 3 ? '#38bdf8' : '#64748b',
+                              }}
+                            />
+                          </div>
+                          <div
+                            className="muted"
+                            style={{
+                              fontWeight: isPeak ? 700 : 400,
+                              color: isPeak ? '#38bdf8' : undefined,
+                              whiteSpace: 'nowrap',
+                              marginTop: '2px',
+                            }}
+                          >
+                            設定{st}
+                          </div>
+                          <div style={{ fontWeight: isPeak ? 700 : 400 }}>{p.toFixed(0)}%</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="row space-between" style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                    <span>サンプル収束度 ({target.games}G / 4,000G目安)</span>
+                    <span>{confidencePct}%</span>
+                  </div>
+                  <div style={{ height: '4px', background: '#1e293b', borderRadius: '2px', marginTop: '3px', overflow: 'hidden' }}>
+                    <div style={{ width: `${confidencePct}%`, height: '100%', background: '#38bdf8' }} />
+                  </div>
+
+                  <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #1e293b' }}>
+                    <div className="row space-between mb-8">
+                      <div className="row" style={{ gap: '4px' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>残りG予測:</span>
+                        {SIM_GAME_OPTIONS.map((gOpt) => (
+                          <button
+                            key={gOpt}
+                            className="btn-sm"
+                            style={{
+                              minHeight: '28px',
+                              padding: '2px 7px',
+                              fontSize: '0.68rem',
+                              background: simGames === gOpt ? '#0284c7' : '#1e293b',
+                            }}
+                            onClick={() => {
+                              vibrateTap();
+                              setSimGames(gOpt);
+                            }}
+                          >
+                            {gOpt}G
+                          </button>
+                        ))}
+                      </div>
+                      <span style={{ fontSize: '0.72rem', color: sim.winRate >= 50 ? '#34d399' : '#f87171', fontWeight: 700 }}>
+                        勝率 {sim.winRate.toFixed(1)}%
+                      </span>
+                    </div>
+
+                    <div style={{ position: 'relative', height: '12px', background: '#1e293b', borderRadius: '6px', marginBottom: '5px' }}>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: `${toPct(sim.p10)}%`,
+                          width: `${Math.max(2, toPct(sim.p90) - toPct(sim.p10))}%`,
+                          top: '2px',
+                          bottom: '2px',
+                          borderRadius: '4px',
+                          background: 'linear-gradient(90deg, rgba(244,63,94,0.75), rgba(56,189,248,0.85), rgba(16,185,129,0.85))',
+                        }}
+                      />
+                      <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: '1px', background: 'rgba(248,250,252,0.55)' }} />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: `${toPct(sim.median)}%`,
+                          top: '-1px',
+                          bottom: '-1px',
+                          width: '3px',
+                          transform: 'translateX(-50%)',
+                          background: '#fbbf24',
+                          borderRadius: '2px',
+                        }}
+                      />
+                    </div>
+
+                    <div className="row space-between" style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
+                      <span>下振れ(10%): <strong style={{ color: '#f87171' }}>{fmt(sim.p10)}枚</strong></span>
+                      <span>中央値: <strong style={{ color: '#fbbf24' }}>{fmt(sim.median)}枚</strong></span>
+                      <span>上振れ(90%): <strong style={{ color: '#34d399' }}>{fmt(sim.p90)}枚</strong></span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="container">
@@ -988,7 +1375,7 @@ export default function App() {
 
           {activeTab === 'board' ? (
             <>
-              {/* コントロールバー */}
+              {/* コントロールバー（配分前提切替） */}
               <div className="row space-between mb-8" style={{ flexWrap: 'wrap', gap: '6px' }}>
                 <div className="row" style={{ gap: '4px' }}>
                   {PRIOR_LABELS.map((p) => (
@@ -1005,32 +1392,20 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                <div className="row" style={{ gap: '6px' }}>
-                  <button
-                    className="btn-sm"
-                    style={{ background: viewMode === 'card' ? '#7c3aed' : undefined }}
-                    onClick={() => {
-                      vibrateTap();
-                      setViewMode((v) => (v === 'table' ? 'card' : 'table'));
-                    }}
-                  >
-                    {viewMode === 'table' ? '🗂 カード' : '📋 一覧表'}
-                  </button>
-                  <button
-                    className="btn-sm"
-                    style={{
-                      background: showMyInput
-                        ? '#475569'
-                        : 'linear-gradient(180deg, #0ea5e9, #0284c7)',
-                    }}
-                    onClick={() => {
-                      vibrateTap();
-                      setShowMyInput((v) => !v);
-                    }}
-                  >
-                    {showMyInput ? '閉じる ▲' : '✏️ 入力'}
-                  </button>
-                </div>
+                <button
+                  className="btn-sm"
+                  style={{
+                    background: showMyInput
+                      ? '#475569'
+                      : 'linear-gradient(180deg, #0ea5e9, #0284c7)',
+                  }}
+                  onClick={() => {
+                    vibrateTap();
+                    setShowMyInput((v) => !v);
+                  }}
+                >
+                  {showMyInput ? '入力を閉じる ▲' : '✏️ 入力を開く'}
+                </button>
               </div>
 
               {/* 共有メモ・連絡（ピン留めボード） */}
@@ -1081,84 +1456,345 @@ export default function App() {
                 )}
               </div>
 
-              {/* 入力中に仲間の状況を常時確認できるコンパクトLIVEバー（案A） */}
-              {showMyInput && otherMembers.length > 0 && (
+              {/* 上部：仲間のコンパクトLIVEバー（B/R表示）＋ オンデマンド全員一覧ボタン */}
+              <div className="row space-between" style={{ gap: '6px', marginBottom: '6px', alignItems: 'stretch' }}>
                 <div
                   style={{
                     display: 'flex',
                     gap: '6px',
                     overflowX: 'auto',
-                    padding: '4px 2px 8px',
-                    marginBottom: '4px',
+                    flex: 1,
+                    padding: '2px 0',
                     WebkitOverflowScrolling: 'touch',
                   }}
                 >
-                  {otherMembers.map((m) => {
-                    const spec = getMachineSpec(m.machine);
-                    const mIsAT = spec?.type === 'AT';
-                    const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
-                    const res = estimateSettings(spec, m.games, m.big, m.reg, {
-                      prior,
-                      allowedSettings: allowed,
-                    });
-                    const probText = mIsAT
-                      ? formatProb(m.games, m.big)
-                      : formatProb(m.games, m.big + m.reg);
-                    const badge = formatConfirmBadge(m.confirmMin);
-                    const isSelected = selectedUid === m.uid;
+                  {otherMembers.length === 0 ? (
+                    <div
+                      className="muted"
+                      style={{
+                        fontSize: '0.74rem',
+                        padding: '8px 10px',
+                        background: '#0f172a',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border)',
+                        width: '100%',
+                      }}
+                    >
+                      現在、他の稼働メンバーはいません（招待URLから参加できます）
+                    </div>
+                  ) : (
+                    otherMembers.map((m) => {
+                      const spec = getMachineSpec(m.machine);
+                      const mIsAT = spec?.type === 'AT';
+                      const badge = m.hideStats ? '' : formatConfirmBadge(m.confirmMin);
+                      const isSelected = selectedUid === m.uid;
 
-                    return (
-                      <button
-                        key={m.uid}
-                        type="button"
-                        onClick={() => {
-                          vibrateTap();
-                          setSelectedUid(isSelected ? null : m.uid);
-                        }}
-                        style={{
-                          flex: '0 0 auto',
-                          minHeight: 'auto',
-                          padding: '5px 9px',
-                          borderRadius: '8px',
-                          textAlign: 'left',
-                          background: isSelected ? 'rgba(56,189,248,0.2)' : '#0f172a',
-                          border: isSelected ? '1px solid #38bdf8' : '1px solid #334155',
-                          opacity: m.status === 'done' ? 0.6 : 1,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', fontWeight: 700, color: '#f8fafc' }}>
-                          <span>
-                            {m.status === 'break' ? '☕' : m.status === 'done' ? '🏁' : '🟢'} {m.name}
-                          </span>
-                          {badge && (
-                            <span
+                      return (
+                        <button
+                          key={m.uid}
+                          type="button"
+                          onClick={() => {
+                            vibrateTap();
+                            setSelectedUid(isSelected ? null : m.uid);
+                          }}
+                          style={{
+                            flex: '0 0 auto',
+                            minHeight: 'auto',
+                            padding: '5px 9px',
+                            borderRadius: '8px',
+                            textAlign: 'left',
+                            background: isSelected ? 'rgba(56,189,248,0.2)' : '#0f172a',
+                            border: isSelected ? '1px solid #38bdf8' : '1px solid #334155',
+                            opacity: m.status === 'done' ? 0.6 : 1,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', fontWeight: 700, color: '#f8fafc' }}>
+                            <span>
+                              {m.status === 'break' ? '☕' : m.status === 'done' ? '🏁' : '🟢'} {m.name}
+                            </span>
+                            {badge && (
+                              <span
+                                style={{
+                                  fontSize: '0.6rem',
+                                  padding: '0px 4px',
+                                  borderRadius: '3px',
+                                  background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
+                                  color: '#fff',
+                                }}
+                              >
+                                {badge}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '0.68rem', color: '#cbd5e1', marginTop: '2px', whiteSpace: 'nowrap' }}>
+                            {m.hideStats ? (
+                              <span style={{ color: '#94a3b8' }}>🙈 数値ひかえめ</span>
+                            ) : mIsAT ? (
+                              <>
+                                <span>{m.games}G</span>
+                                <span style={{ marginLeft: '5px', color: '#fb7185', fontWeight: 700 }}>
+                                  初{m.big}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span>{m.games}G</span>
+                                <span style={{ marginLeft: '5px', color: '#fb7185', fontWeight: 700 }}>
+                                  B{m.big}
+                                </span>
+                                <span style={{ marginLeft: '4px', color: '#60a5fa', fontWeight: 700 }}>
+                                  R{m.reg}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {otherMembers.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{
+                      flexShrink: 0,
+                      padding: '4px 8px',
+                      fontSize: '0.7rem',
+                      whiteSpace: 'nowrap',
+                      background: showMemberTable ? '#7c3aed' : '#1e293b',
+                      borderColor: showMemberTable ? '#a855f7' : undefined,
+                    }}
+                    onClick={() => {
+                      vibrateTap();
+                      setShowMemberTable((v) => !v);
+                    }}
+                  >
+                    {showMemberTable ? '一覧 ▲' : '全員一覧 ▼'}
+                  </button>
+                )}
+              </div>
+
+              {/* オンデマンド展開：仲間全員の比較一覧表 */}
+              {showMemberTable && otherMembers.length > 0 && (
+                <div className="card" style={{ padding: '8px', overflowX: 'auto', borderColor: '#7c3aed' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.76rem' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid var(--border)', color: '#94a3b8', textAlign: 'left' }}>
+                        <th style={{ padding: '6px 4px' }}>仲間 / 台</th>
+                        <th style={{ padding: '6px 4px' }}>G数 / B・R</th>
+                        <th style={{ padding: '6px 4px', textAlign: 'right' }}>期待割</th>
+                        <th style={{ padding: '6px 4px', textAlign: 'center' }}>判定</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {otherMembers.map((m) => {
+                        const spec = getMachineSpec(m.machine);
+                        const mIsAT = spec?.type === 'AT';
+                        const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
+                        const res = m.hideStats
+                          ? null
+                          : estimateSettings(spec, m.games, m.big, m.reg, {
+                              prior,
+                              allowedSettings: allowed,
+                            });
+                        const badge = m.hideStats ? '' : formatConfirmBadge(m.confirmMin);
+                        const stInfo = getStatusInfo(m.status);
+                        const sig = res ? getQuantSignal(res.expectedPayout, res.lowSettingProb, m.games) : null;
+                        const isSelected = selectedUid === m.uid;
+
+                        return (
+                          <tr
+                            key={m.uid}
+                            onClick={() => {
+                              vibrateTap();
+                              setSelectedUid(isSelected ? null : m.uid);
+                            }}
+                            style={{
+                              borderBottom: '1px solid #1e293b',
+                              background: isSelected ? 'rgba(56,189,248,0.14)' : 'transparent',
+                              opacity: m.status === 'done' ? 0.6 : 1,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <td style={{ padding: '8px 4px' }}>
+                              <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                                <span>{m.name}</span>
+                                <span
+                                  className="status-badge"
+                                  style={{ color: stInfo.color, background: stInfo.bg }}
+                                >
+                                  {stInfo.label}
+                                </span>
+                                {m.store && <span className="store-badge">{m.store}</span>}
+                                {badge && (
+                                  <span
+                                    style={{
+                                      fontSize: '0.62rem',
+                                      padding: '1px 4px',
+                                      borderRadius: '4px',
+                                      background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
+                                      color: '#fff',
+                                    }}
+                                  >
+                                    {badge}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="muted"
+                                style={{
+                                  fontSize: '0.66rem',
+                                  maxWidth: '150px',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {m.machine} {m.unitNo ? `#${m.unitNo}` : ''}
+                                {m.status === 'break' && m.breakStart
+                                  ? ` (戻${calcReturnHHMM(m.breakStart, m.breakMins)})`
+                                  : ''}
+                              </div>
+                              {m.note && (
+                                <div
+                                  style={{
+                                    fontSize: '0.64rem',
+                                    color: '#cbd5e1',
+                                    maxWidth: '150px',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  📝 {m.note}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ padding: '8px 4px', whiteSpace: 'nowrap' }}>
+                              {m.hideStats ? (
+                                <span className="muted" style={{ fontSize: '0.7rem' }}>非公開</span>
+                              ) : (
+                                <>
+                                  <div>{m.games}G</div>
+                                  <div style={{ fontSize: '0.7rem' }}>
+                                    {mIsAT ? (
+                                      <span style={{ color: '#fb7185' }}>初{m.big}</span>
+                                    ) : (
+                                      <>
+                                        <span style={{ color: '#fb7185' }}>B{m.big}</span>{' '}
+                                        <span style={{ color: '#60a5fa' }}>R{m.reg}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </td>
+                            <td
                               style={{
-                                fontSize: '0.6rem',
-                                padding: '0px 4px',
-                                borderRadius: '3px',
-                                background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
-                                color: '#fff',
+                                padding: '8px 4px',
+                                textAlign: 'right',
+                                fontWeight: 700,
+                                color: res && res.expectedPayout >= 100 ? '#34d399' : '#f87171',
                               }}
                             >
-                              {badge}
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: '0.68rem', color: '#cbd5e1', marginTop: '2px', whiteSpace: 'nowrap' }}>
-                          <span style={{ color: '#34d399', fontWeight: 700 }}>{probText}</span>
-                          <span style={{ margin: '0 4px', opacity: 0.5 }}>|</span>
-                          <span style={{ color: res && res.expectedPayout >= 100 ? '#34d399' : '#f87171', fontWeight: 700 }}>
-                            {res ? `${res.expectedPayout.toFixed(1)}%` : '---'}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
+                              {res ? `${res.expectedPayout.toFixed(1)}%` : '---'}
+                            </td>
+                            <td style={{ padding: '8px 4px', textAlign: 'center' }}>
+                              {sig ? (
+                                <span
+                                  style={{
+                                    fontSize: '0.65rem',
+                                    padding: '2px 6px',
+                                    borderRadius: '4px',
+                                    color: sig.color,
+                                    background: sig.bg,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {sig.label}
+                                </span>
+                              ) : (
+                                '---'
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
 
-              {/* 自分の台 入力パネル（基本情報折りたたみ式） */}
-              {showMyInput && (
+              {/* タップした仲間の詳細（LIVEバーまたは一覧から選択） */}
+              {selectedMember &&
+                renderDetailCard(selectedMember, false, () => setSelectedUid(null))}
+
+              {/* 同一機種の島合算バー */}
+              {islandSummaries.map((isl) => (
+                <div key={isl.machine} className="island-bar row space-between">
+                  <div>
+                    <strong style={{ color: '#38bdf8' }}>🏝 {isl.machine}</strong> ({isl.count}台合算)
+                  </div>
+                  <div style={{ whiteSpace: 'nowrap' }}>
+                    計{isl.totalGames}G / <strong style={{ color: '#34d399' }}>{isl.probText}</strong>
+                    {isl.avgPayout !== null && (
+                      <span>
+                        {' '}
+                        / 平均{' '}
+                        <strong style={{ color: isl.avgPayout >= 100 ? '#34d399' : '#f87171' }}>
+                          {isl.avgPayout.toFixed(1)}%
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {/* 自分の稼働エリア：閉じている時は1行要約バー、開いている時は入力＋リアルタイム判定 */}
+              {!showMyInput ? (
+                <div
+                  className="card mine row space-between"
+                  style={{ cursor: 'pointer', padding: '10px 12px' }}
+                  onClick={() => {
+                    vibrateTap();
+                    setShowMyInput(true);
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span
+                        className="status-badge"
+                        style={{ color: myStatusInfo.color, background: myStatusInfo.bg }}
+                      >
+                        {myStatusInfo.label}
+                      </span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {machine} {unitNo ? `#${unitNo}` : ''}
+                      </span>
+                      {hideStats && <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>🙈</span>}
+                    </div>
+                    <div style={{ fontSize: '0.74rem', marginTop: '4px', color: '#cbd5e1' }}>
+                      {games}G / {isAT ? `初${big}` : `B${big} R${reg}`} ({myProbText})
+                      {myEstimate && (
+                        <span
+                          style={{
+                            marginLeft: '8px',
+                            fontWeight: 700,
+                            color: myEstimate.expectedPayout >= 100 ? '#34d399' : '#f87171',
+                          }}
+                        >
+                          期待割 {myEstimate.expectedPayout.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span style={{ fontSize: '0.75rem', color: '#38bdf8', fontWeight: 700, flexShrink: 0 }}>
+                    入力 ▼
+                  </span>
+                </div>
+              ) : (
                 <div className="card mine">
                   {/* 1行要約バー（タップで基本情報を開閉） */}
                   <div
@@ -1383,9 +2019,73 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* 自分のリアルタイム判定バー（入力パネル内統合） */}
+                  <div
+                    className="row space-between mb-8"
+                    style={{
+                      background: '#0b1120',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #1e293b',
+                      gap: '6px',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.76rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                      <span>
+                        <strong>{games}G</strong> /{' '}
+                        <strong style={{ color: '#34d399' }}>{myProbText}</strong>
+                      </span>
+                      {myEstimate && (
+                        <>
+                          <span>
+                            期待割{' '}
+                            <strong style={{ color: myEstimate.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+                              {myEstimate.expectedPayout.toFixed(1)}%
+                            </strong>
+                          </span>
+                          <span style={{ color: '#fbbf24' }}>
+                            4+ {myEstimate.setting4PlusProb.toFixed(0)}%
+                          </span>
+                        </>
+                      )}
+                      {mySignal && (
+                        <span
+                          style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                            color: mySignal.color,
+                            background: mySignal.bg,
+                          }}
+                        >
+                          {mySignal.label}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      style={{
+                        minHeight: '28px',
+                        padding: '2px 8px',
+                        fontSize: '0.7rem',
+                        whiteSpace: 'nowrap',
+                        background: showMyAnalysis ? '#0284c7' : '#1e293b',
+                      }}
+                      onClick={() => {
+                        vibrateTap();
+                        setShowMyAnalysis((v) => !v);
+                      }}
+                    >
+                      {showMyAnalysis ? '分析 ▲' : '詳細分析 ▼'}
+                    </button>
+                  </div>
+
+                  {/* 直接入力切替 */}
                   <div className="row space-between mb-8">
-                    <span className="muted" style={{ fontSize: '0.76rem' }}>
-                      現在: <strong>{games}G</strong> / {isAT ? `初当り ${big}` : `B${big} R${reg}`}
+                    <span className="muted" style={{ fontSize: '0.74rem' }}>
+                      {isAT ? `${currentSpec.hitLabel || '初当り'} ${big}` : `BIG ${big} / REG ${reg}`}
                     </span>
                     <button
                       className="btn-sm"
@@ -1519,30 +2219,50 @@ export default function App() {
                     </>
                   )}
 
-                  <div className="row space-between">
-                    <div className="row" style={{ flex: 1 }}>
-                      <span className="muted" style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
-                        確定:
-                      </span>
+                  {/* 確定・共有モード・台移動リセット */}
+                  <div className="row space-between" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                    <div className="row" style={{ gap: '6px' }}>
                       <select
                         value={confirmMin}
-                        style={{ minHeight: '38px', padding: '6px 8px', fontSize: '0.82rem', width: 'auto' }}
+                        style={{ minHeight: '36px', padding: '4px 8px', fontSize: '0.78rem', width: 'auto' }}
                         onChange={(e) => {
                           const val = Number(e.target.value);
                           setConfirmMin(val);
                           syncMyStatus({ confirmMin: val });
                         }}
                       >
-                        <option value={0}>なし</option>
+                        <option value={0}>確定なし</option>
                         <option value={2}>設定2以上</option>
                         <option value={4}>設定4以上</option>
                         <option value={5}>設定5以上</option>
                         <option value={6}>設定6濃厚</option>
                       </select>
+
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        style={{
+                          minHeight: '36px',
+                          padding: '4px 8px',
+                          fontSize: '0.74rem',
+                          background: hideStats ? '#475569' : '#1e293b',
+                          borderColor: hideStats ? '#94a3b8' : undefined,
+                          whiteSpace: 'nowrap',
+                        }}
+                        onClick={() => {
+                          vibrateTap();
+                          const next = !hideStats;
+                          setHideStats(next);
+                          syncMyStatus({ hideStats: next });
+                        }}
+                      >
+                        {hideStats ? '🙈 数値ひかえめ' : '👁 数値公開中'}
+                      </button>
                     </div>
+
                     <button
                       className="btn-sm"
-                      style={{ background: '#7f1d1d' }}
+                      style={{ minHeight: '36px', background: '#7f1d1d', whiteSpace: 'nowrap' }}
                       onClick={handleRelocateReset}
                     >
                       台移動リセット
@@ -1551,555 +2271,9 @@ export default function App() {
                 </div>
               )}
 
-              {/* 同一機種の島合算バー */}
-              {islandSummaries.map((isl) => (
-                <div key={isl.machine} className="island-bar row space-between">
-                  <div>
-                    <strong style={{ color: '#38bdf8' }}>🏝 {isl.machine}</strong> ({isl.count}台合算)
-                  </div>
-                  <div style={{ whiteSpace: 'nowrap' }}>
-                    計{isl.totalGames}G / <strong style={{ color: '#34d399' }}>{isl.probText}</strong>
-                    {isl.avgPayout !== null && (
-                      <span>
-                        {' '}
-                        / 平均{' '}
-                        <strong style={{ color: isl.avgPayout >= 100 ? '#34d399' : '#f87171' }}>
-                          {isl.avgPayout.toFixed(1)}%
-                        </strong>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-
-              {/* メンバー一覧表 or カード */}
-              {viewMode === 'table' ? (
-                <div className="card" style={{ padding: '8px', overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.76rem' }}>
-                    <thead>
-                      <tr style={{ borderBottom: '1px solid var(--border)', color: '#94a3b8', textAlign: 'left' }}>
-                        <th style={{ padding: '6px 4px' }}>名前 / 店舗 / 台</th>
-                        <th style={{ padding: '6px 4px' }}>G数 / 合算</th>
-                        <th style={{ padding: '6px 4px', textAlign: 'right' }}>期待割</th>
-                        <th style={{ padding: '6px 4px', textAlign: 'right' }}>4以上</th>
-                        <th style={{ padding: '6px 4px', textAlign: 'center' }}>判定</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {members.map((m) => {
-                        const spec = getMachineSpec(m.machine);
-                        const mIsAT = spec?.type === 'AT';
-                        const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
-                        const res = estimateSettings(spec, m.games, m.big, m.reg, {
-                          prior,
-                          allowedSettings: allowed,
-                        });
-                        const probText = mIsAT
-                          ? formatProb(m.games, m.big)
-                          : formatProb(m.games, m.big + m.reg);
-                        const badge = formatConfirmBadge(m.confirmMin);
-                        const stInfo = getStatusInfo(m.status);
-                        const sig = res ? getQuantSignal(res.expectedPayout, res.lowSettingProb, m.games) : null;
-                        const isSelected = selectedUid === m.uid;
-
-                        return (
-                          <tr
-                            key={m.uid}
-                            onClick={() => {
-                              vibrateTap();
-                              setSelectedUid(isSelected ? null : m.uid);
-                            }}
-                            style={{
-                              borderBottom: '1px solid #1e293b',
-                              background: isSelected ? 'rgba(56,189,248,0.14)' : 'transparent',
-                              opacity: m.status === 'done' ? 0.6 : 1,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <td style={{ padding: '8px 4px' }}>
-                              <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                                <span>{m.name}</span>
-                                <span
-                                  className="status-badge"
-                                  style={{ color: stInfo.color, background: stInfo.bg }}
-                                >
-                                  {stInfo.label}
-                                </span>
-                                {m.store && <span className="store-badge">{m.store}</span>}
-                                {badge && (
-                                  <span
-                                    style={{
-                                      fontSize: '0.62rem',
-                                      padding: '1px 4px',
-                                      borderRadius: '4px',
-                                      background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
-                                      color: '#fff',
-                                    }}
-                                  >
-                                    {badge}
-                                  </span>
-                                )}
-                              </div>
-                              <div
-                                className="muted"
-                                style={{
-                                  fontSize: '0.66rem',
-                                  maxWidth: '145px',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {m.machine} {m.unitNo ? `#${m.unitNo}` : ''}
-                                {m.status === 'break' && m.breakStart
-                                  ? ` (戻${calcReturnHHMM(m.breakStart, m.breakMins)})`
-                                  : ''}
-                              </div>
-                              {m.note && (
-                                <div
-                                  style={{
-                                    fontSize: '0.64rem',
-                                    color: '#cbd5e1',
-                                    maxWidth: '145px',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap',
-                                  }}
-                                >
-                                  📝 {m.note}
-                                </div>
-                              )}
-                            </td>
-                            <td style={{ padding: '8px 4px', whiteSpace: 'nowrap' }}>
-                              <div>{m.games}G</div>
-                              <div style={{ color: '#34d399', fontSize: '0.7rem' }}>{probText}</div>
-                            </td>
-                            <td
-                              style={{
-                                padding: '8px 4px',
-                                textAlign: 'right',
-                                fontWeight: 700,
-                                color: res && res.expectedPayout >= 100 ? '#34d399' : '#f87171',
-                              }}
-                            >
-                              {res ? `${res.expectedPayout.toFixed(1)}%` : '---'}
-                            </td>
-                            <td style={{ padding: '8px 4px', textAlign: 'right', color: '#fbbf24' }}>
-                              {res ? `${res.setting4PlusProb.toFixed(0)}%` : '---'}
-                            </td>
-                            <td style={{ padding: '8px 4px', textAlign: 'center' }}>
-                              {sig ? (
-                                <span
-                                  style={{
-                                    fontSize: '0.65rem',
-                                    padding: '2px 6px',
-                                    borderRadius: '4px',
-                                    color: sig.color,
-                                    background: sig.bg,
-                                    whiteSpace: 'nowrap',
-                                  }}
-                                >
-                                  {sig.label}
-                                </span>
-                              ) : (
-                                '---'
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="mini-grid">
-                  {members.map((m) => {
-                    const spec = getMachineSpec(m.machine);
-                    const mIsAT = spec?.type === 'AT';
-                    const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
-                    const res = estimateSettings(spec, m.games, m.big, m.reg, {
-                      prior,
-                      allowedSettings: allowed,
-                    });
-                    const probText = mIsAT
-                      ? formatProb(m.games, m.big)
-                      : formatProb(m.games, m.big + m.reg);
-                    const isSelected = selectedUid === m.uid;
-                    const badge = formatConfirmBadge(m.confirmMin);
-                    const stInfo = getStatusInfo(m.status);
-
-                    return (
-                      <div
-                        key={m.uid}
-                        className={`mini-card ${m.uid === uid ? 'mine' : ''} ${isSelected ? 'selected' : ''}`}
-                        style={{ opacity: m.status === 'done' ? 0.65 : 1 }}
-                        onClick={() => {
-                          vibrateTap();
-                          setSelectedUid(isSelected ? null : m.uid);
-                        }}
-                      >
-                        <div className="row space-between">
-                          <div className="mini-name">
-                            {m.name} {m.unitNo ? `#${m.unitNo}` : ''}
-                          </div>
-                          {badge ? (
-                            <span
-                              style={{
-                                fontSize: '0.65rem',
-                                fontWeight: 700,
-                                padding: '1px 5px',
-                                borderRadius: '4px',
-                                background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
-                                color: '#fff',
-                                flexShrink: 0,
-                              }}
-                            >
-                              {badge}
-                            </span>
-                          ) : (
-                            <span className="status-badge" style={{ color: stInfo.color, background: stInfo.bg }}>
-                              {stInfo.label}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mini-machine">
-                          {m.store ? `[${m.store}] ` : ''}
-                          {m.machine}
-                        </div>
-                        <div className="mini-stats">
-                          <span>
-                            {m.games}G <span style={{ color: '#34d399' }}>{probText}</span>
-                          </span>
-                          {res && (
-                            <span style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
-                              {res.expectedPayout.toFixed(1)}%
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* タップしたメンバーの詳細 ＋ クオンツ分析ダッシュボード */}
-              {selectedMember && (() => {
-                const spec = getMachineSpec(selectedMember.machine);
-                const mIsAT = spec?.type === 'AT';
-                const badge = formatConfirmBadge(selectedMember.confirmMin);
-                const allowed = spec ? getAllowedSettings(spec.settings, selectedMember.confirmMin) : undefined;
-                const res = estimateSettings(spec, selectedMember.games, selectedMember.big, selectedMember.reg, {
-                  prior,
-                  allowedSettings: allowed,
-                });
-
-                return (
-                  <div className="card" style={{ borderColor: '#38bdf8' }}>
-                    <div className="row space-between mb-8">
-                      <strong>
-                        {selectedMember.name}
-                        {selectedMember.store ? ` [${selectedMember.store}]` : ''}：{selectedMember.machine}{' '}
-                        {selectedMember.unitNo ? `#${selectedMember.unitNo}` : ''}
-                        {badge && (
-                          <span
-                            style={{
-                              marginLeft: '6px',
-                              fontSize: '0.7rem',
-                              padding: '2px 6px',
-                              borderRadius: '4px',
-                              background: selectedMember.confirmMin >= 6 ? '#10b981' : '#d97706',
-                              color: '#fff',
-                            }}
-                          >
-                            {badge}
-                          </span>
-                        )}
-                      </strong>
-                      <button className="btn-sm" onClick={() => setSelectedUid(null)}>
-                        閉じる
-                      </button>
-                    </div>
-
-                    {selectedMember.note && (
-                      <div
-                        className="mb-8"
-                        style={{
-                          fontSize: '0.78rem',
-                          color: '#e2e8f0',
-                          background: '#0b1120',
-                          padding: '6px 10px',
-                          borderRadius: '8px',
-                          border: '1px solid var(--border)',
-                        }}
-                      >
-                        📝 {selectedMember.note}
-                      </div>
-                    )}
-
-                    {mIsAT ? (
-                      <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                        <div className="stat-box">
-                          <div className="stat-label">通常時G</div>
-                          <div className="stat-val">{selectedMember.games}</div>
-                        </div>
-                        <div className="stat-box">
-                          <div className="stat-label">{spec?.hitLabel || '初当り'}</div>
-                          <div className="stat-val" style={{ color: '#fb7185' }}>
-                            {selectedMember.big}
-                          </div>
-                        </div>
-                        <div className="stat-box">
-                          <div className="stat-label">初当り確率</div>
-                          <div className="stat-val" style={{ color: '#34d399' }}>
-                            {formatProb(selectedMember.games, selectedMember.big)}
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="stat-grid">
-                        <div className="stat-box">
-                          <div className="stat-label">総回転</div>
-                          <div className="stat-val">{selectedMember.games}</div>
-                        </div>
-                        <div className="stat-box">
-                          <div className="stat-label">BIG</div>
-                          <div className="stat-val" style={{ color: '#fb7185' }}>
-                            {selectedMember.big} ({formatProb(selectedMember.games, selectedMember.big)})
-                          </div>
-                        </div>
-                        <div className="stat-box">
-                          <div className="stat-label">REG</div>
-                          <div className="stat-val" style={{ color: '#60a5fa' }}>
-                            {selectedMember.reg} ({formatProb(selectedMember.games, selectedMember.reg)})
-                          </div>
-                        </div>
-                        <div className="stat-box">
-                          <div className="stat-label">合算</div>
-                          <div className="stat-val" style={{ color: '#34d399' }}>
-                            {formatProb(selectedMember.games, selectedMember.big + selectedMember.reg)}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {spec && res && (() => {
-                      const signal = getQuantSignal(res.expectedPayout, res.lowSettingProb, selectedMember.games);
-                      const confidencePct = Math.min(100, Math.round((selectedMember.games / 4000) * 100));
-                      const gaugePct = Math.min(100, Math.max(0, ((res.expectedPayout - 95) / 20) * 100));
-                      const maxProb = Math.max(...res.probs);
-                      const sim = simulateRemainingBalance(spec, res, simGames, 1000);
-                      const scaleMax = simGames >= 4000 ? 5000 : 3000;
-                      const toPct = (v: number) =>
-                        Math.min(100, Math.max(0, ((v + scaleMax) / (scaleMax * 2)) * 100));
-                      const fmt = (v: number) => (v > 0 ? `+${v}` : `${v}`);
-
-                      return (
-                        <div
-                          style={{
-                            marginTop: '10px',
-                            padding: '12px',
-                            borderRadius: '10px',
-                            background: '#0b1120',
-                            border: '1px solid #1e293b',
-                          }}
-                        >
-                          <div className="row space-between" style={{ marginBottom: '8px' }}>
-                            <span style={{ fontSize: '0.74rem', letterSpacing: '0.06em', color: '#38bdf8', fontWeight: 700 }}>
-                              QUANT ANALYSIS ({prior.toUpperCase()})
-                            </span>
-                            <span
-                              style={{
-                                fontSize: '0.74rem',
-                                fontWeight: 700,
-                                padding: '2px 8px',
-                                borderRadius: '999px',
-                                color: signal.color,
-                                background: signal.bg,
-                                border: `1px solid ${signal.color}`,
-                              }}
-                            >
-                              {signal.label}
-                            </span>
-                          </div>
-
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(4, 1fr)',
-                              gap: '5px',
-                              marginBottom: '10px',
-                              textAlign: 'center',
-                            }}
-                          >
-                            <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
-                              <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>期待割</div>
-                              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
-                                {res.expectedPayout.toFixed(1)}%
-                              </div>
-                            </div>
-                            <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
-                              <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>期待設定</div>
-                              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#f8fafc' }}>
-                                {res.expectedSetting.toFixed(2)}
-                              </div>
-                            </div>
-                            <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
-                              <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>4以上率</div>
-                              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#fbbf24' }}>
-                                {res.setting4PlusProb.toFixed(1)}%
-                              </div>
-                            </div>
-                            <div style={{ background: '#111827', padding: '6px 2px', borderRadius: '6px' }}>
-                              <div style={{ fontSize: '0.64rem', color: '#94a3b8' }}>低設定残存</div>
-                              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: res.lowSettingProb >= 50 ? '#f87171' : '#38bdf8' }}>
-                                {res.lowSettingProb.toFixed(1)}%
-                              </div>
-                            </div>
-                          </div>
-
-                          <div style={{ marginBottom: '10px' }}>
-                            <div className="row space-between" style={{ fontSize: '0.66rem', color: '#94a3b8', marginBottom: '3px' }}>
-                              <span>95%</span>
-                              <span>損益分岐 100%</span>
-                              <span>115%</span>
-                            </div>
-                            <div style={{ position: 'relative', height: '8px', background: '#1e293b', borderRadius: '4px', overflow: 'hidden' }}>
-                              <div
-                                style={{
-                                  width: `${gaugePct}%`,
-                                  height: '100%',
-                                  background: res.expectedPayout >= 100 ? 'linear-gradient(90deg, #0284c7, #10b981)' : '#f43f5e',
-                                }}
-                              />
-                              <div style={{ position: 'absolute', left: '25%', top: 0, bottom: 0, width: '2px', background: '#f8fafc' }} />
-                            </div>
-                          </div>
-
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: `repeat(${res.settings.length}, 1fr)`,
-                              gap: '4px',
-                              marginBottom: '10px',
-                            }}
-                          >
-                            {res.probs.map((p, idx) => {
-                              const st = res.settings[idx];
-                              const isPeak = p === maxProb && p > 0;
-                              return (
-                                <div key={st} style={{ textAlign: 'center', fontSize: '0.68rem' }}>
-                                  <div
-                                    style={{
-                                      height: '36px',
-                                      background: '#0f172a',
-                                      borderRadius: '4px',
-                                      border: isPeak ? '1px solid #38bdf8' : '1px solid #1e293b',
-                                      display: 'flex',
-                                      alignItems: 'flex-end',
-                                      overflow: 'hidden',
-                                    }}
-                                  >
-                                    <div
-                                      style={{
-                                        width: '100%',
-                                        height: `${p <= 0 ? 0 : Math.min(100, Math.max(5, p))}%`,
-                                        background:
-                                          st >= 5 ? '#10b981' : st >= 4 ? '#f59e0b' : st >= 3 ? '#38bdf8' : '#64748b',
-                                      }}
-                                    />
-                                  </div>
-                                  <div
-                                    className="muted"
-                                    style={{
-                                      fontWeight: isPeak ? 700 : 400,
-                                      color: isPeak ? '#38bdf8' : undefined,
-                                      whiteSpace: 'nowrap',
-                                      marginTop: '2px',
-                                    }}
-                                  >
-                                    設定{st}
-                                  </div>
-                                  <div style={{ fontWeight: isPeak ? 700 : 400 }}>{p.toFixed(0)}%</div>
-                                </div>
-                              );
-                            })}
-                          </div>
-
-                          <div className="row space-between" style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                            <span>サンプル収束度 ({selectedMember.games}G / 4,000G目安)</span>
-                            <span>{confidencePct}%</span>
-                          </div>
-                          <div style={{ height: '4px', background: '#1e293b', borderRadius: '2px', marginTop: '3px', overflow: 'hidden' }}>
-                            <div style={{ width: `${confidencePct}%`, height: '100%', background: '#38bdf8' }} />
-                          </div>
-
-                          <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #1e293b' }}>
-                            <div className="row space-between mb-8">
-                              <div className="row" style={{ gap: '4px' }}>
-                                <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>残りG予測:</span>
-                                {SIM_GAME_OPTIONS.map((gOpt) => (
-                                  <button
-                                    key={gOpt}
-                                    className="btn-sm"
-                                    style={{
-                                      minHeight: '28px',
-                                      padding: '2px 7px',
-                                      fontSize: '0.68rem',
-                                      background: simGames === gOpt ? '#0284c7' : '#1e293b',
-                                    }}
-                                    onClick={() => {
-                                      vibrateTap();
-                                      setSimGames(gOpt);
-                                    }}
-                                  >
-                                    {gOpt}G
-                                  </button>
-                                ))}
-                              </div>
-                              <span style={{ fontSize: '0.72rem', color: sim.winRate >= 50 ? '#34d399' : '#f87171', fontWeight: 700 }}>
-                                勝率 {sim.winRate.toFixed(1)}%
-                              </span>
-                            </div>
-
-                            <div style={{ position: 'relative', height: '12px', background: '#1e293b', borderRadius: '6px', marginBottom: '5px' }}>
-                              <div
-                                style={{
-                                  position: 'absolute',
-                                  left: `${toPct(sim.p10)}%`,
-                                  width: `${Math.max(2, toPct(sim.p90) - toPct(sim.p10))}%`,
-                                  top: '2px',
-                                  bottom: '2px',
-                                  borderRadius: '4px',
-                                  background: 'linear-gradient(90deg, rgba(244,63,94,0.75), rgba(56,189,248,0.85), rgba(16,185,129,0.85))',
-                                }}
-                              />
-                              <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: '1px', background: 'rgba(248,250,252,0.55)' }} />
-                              <div
-                                style={{
-                                  position: 'absolute',
-                                  left: `${toPct(sim.median)}%`,
-                                  top: '-1px',
-                                  bottom: '-1px',
-                                  width: '3px',
-                                  transform: 'translateX(-50%)',
-                                  background: '#fbbf24',
-                                  borderRadius: '2px',
-                                }}
-                              />
-                            </div>
-
-                            <div className="row space-between" style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
-                              <span>下振れ(10%): <strong style={{ color: '#f87171' }}>{fmt(sim.p10)}枚</strong></span>
-                              <span>中央値: <strong style={{ color: '#fbbf24' }}>{fmt(sim.median)}枚</strong></span>
-                              <span>上振れ(90%): <strong style={{ color: '#34d399' }}>{fmt(sim.p90)}枚</strong></span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                );
-              })()}
+              {/* 自分の詳細分析ダッシュボード */}
+              {showMyAnalysis &&
+                renderDetailCard(myStatusObj, true, () => setShowMyAnalysis(false))}
 
               {isRoomCreator && (
                 <button
