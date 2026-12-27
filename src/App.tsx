@@ -201,4 +201,250 @@ export default function App() {
       )}
 
       {!uid ? (
-        <div className="card muted">Firebase へ
+        <div className="card muted">Firebase へ接続中...</div>
+      ) : !joinedRoom ? (
+        /* ロビー画面（ルーム作成・参加） */
+        <div className="card">
+          <div className="mb-12">
+            <label className="label">ニックネーム（仲間に表示されます）</label>
+            <input
+              type="text"
+              placeholder="例：タカ"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+
+          <div className="mb-12">
+            <button className="btn-primary" onClick={handleCreateRoom}>
+              新しいルームを作成して開始
+            </button>
+          </div>
+
+          <hr style={{ borderColor: 'var(--border)', margin: '16px 0' }} />
+
+          <div className="mb-8">
+            <label className="label">招待コードで参加（6文字）</label>
+            <div className="row">
+              <input
+                type="text"
+                placeholder="例：AB34XY"
+                value={roomId}
+                onChange={(e) => setRoomId(e.target.value.toUpperCase())}
+              />
+              <button onClick={handleJoinRoom} style={{ whiteSpace: 'nowrap' }}>
+                参加
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* リアルタイム稼働ボード */
+        <>
+          <div className="muted mb-8">
+            ルーム: <strong>{joinedRoom}</strong>（参加中: {members.length}人）
+          </div>
+
+          {/* 自分の入力パネル（少タップ操作） */}
+          <div className="card mine">
+            <div className="row mb-8">
+              <div style={{ flex: 2 }}>
+                <label className="label">機種名</label>
+                <select
+                  value={machine}
+                  onChange={(e) => {
+                    setMachine(e.target.value);
+                    syncMyStatus({ machine: e.target.value });
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border)',
+                    background: '#0f172a',
+                    color: 'var(--text)',
+                    fontSize: '1rem',
+                  }}
+                >
+                  {MACHINE_SPECS.map((spec) => (
+                    <option key={spec.id} value={spec.name}>
+                      {spec.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ flex: 1 }}>
+                <label className="label">台番</label>
+                <input
+                  type="text"
+                  placeholder="811"
+                  value={unitNo}
+                  onChange={(e) => setUnitNo(e.target.value)}
+                  onBlur={() => syncMyStatus()}
+                />
+              </div>
+            </div>
+
+            <div className="stat-grid">
+              <div className="stat-box">
+                <div className="stat-label">総回転</div>
+                <div className="stat-val">{games}</div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-label">BIG</div>
+                <div className="stat-val" style={{ color: '#fb7185' }}>{big}</div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-label">REG</div>
+                <div className="stat-val" style={{ color: '#60a5fa' }}>{reg}</div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-label">合算</div>
+                <div className="stat-val" style={{ color: '#34d399' }}>
+                  {formatProb(games, big + reg)}
+                </div>
+              </div>
+            </div>
+
+            <div className="row mb-8">
+              <button
+                className="btn-big"
+                onClick={() => {
+                  const next = big + 1;
+                  setBig(next);
+                  syncMyStatus({ big: next });
+                }}
+              >
+                +1 BIG
+              </button>
+              <button
+                className="btn-reg"
+                onClick={() => {
+                  const next = reg + 1;
+                  setReg(next);
+                  syncMyStatus({ reg: next });
+                }}
+              >
+                +1 REG
+              </button>
+            </div>
+
+            <div className="row mb-8">
+              {[50, 100, 500].map((step) => (
+                <button
+                  key={step}
+                  className="btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    const next = games + step;
+                    setGames(next);
+                    syncMyStatus({ games: next });
+                  }}
+                >
+                  +{step}G
+                </button>
+              ))}
+              <button
+                className="btn-sm"
+                onClick={() => {
+                  const next = Math.max(0, games - 50);
+                  setGames(next);
+                  syncMyStatus({ games: next });
+                }}
+              >
+                -50
+              </button>
+            </div>
+
+            <div className="row">
+              <input
+                type="text"
+                placeholder="ひとことメモ（例：ぶどう良好、周囲強め）"
+                value={memo}
+                onChange={(e) => setMemo(e.target.value)}
+                onBlur={() => syncMyStatus()}
+              />
+              <button className="btn-sm" onClick={() => syncMyStatus()}>
+                反映
+              </button>
+            </div>
+          </div>
+
+          {/* 仲間一覧ボード */}
+          <div className="muted mb-8">リアルタイム稼働一覧</div>
+          {members.map((m) => (
+            <div key={m.uid} className={`card ${m.uid === uid ? 'mine' : ''}`}>
+              <div className="row space-between mb-8">
+                <strong>
+                  {m.name} {m.uid === uid && <span className="muted">(自分)</span>}
+                </strong>
+                <span className="muted">
+                  {m.machine} {m.unitNo ? `#${m.unitNo}` : ''}
+                </span>
+              </div>
+              <div className="stat-grid">
+                <div className="stat-box">
+                  <div className="stat-label">総回転</div>
+                  <div className="stat-val">{m.games}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">BIG</div>
+                  <div className="stat-val" style={{ color: '#fb7185' }}>
+                    {m.big} ({formatProb(m.games, m.big)})
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">REG</div>
+                  <div className="stat-val" style={{ color: '#60a5fa' }}>
+                    {m.reg} ({formatProb(m.games, m.reg)})
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">合算</div>
+                  <div className="stat-val" style={{ color: '#34d399' }}>
+                    {formatProb(m.games, m.big + m.reg)}
+                  </div>
+                </div>
+              </div>
+
+              {(() => {
+                const spec = getMachineSpec(m.machine);
+                const res = estimateSettings(spec, m.games, m.big, m.reg);
+                if (!res) return null;
+                return (
+                  <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+                    <div className="row space-between" style={{ fontSize: '0.8rem', marginBottom: '4px' }}>
+                      <span className="muted">ベイズ推測（期待設定 {res.expectedSetting.toFixed(2)}）</span>
+                      <strong style={{ color: res.highSettingProb >= 40 ? '#34d399' : '#f8fafc' }}>
+                        設定5・6: {res.highSettingProb.toFixed(1)}%
+                      </strong>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '4px' }}>
+                      {res.probs.map((p, idx) => (
+                        <div key={idx} style={{ textAlign: 'center', fontSize: '0.7rem' }}>
+                          <div style={{ height: '24px', background: '#0f172a', borderRadius: '4px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
+                            <div
+                              style={{
+                                width: '100%',
+                                height: `${Math.min(100, Math.max(4, p))}%`,
+                                background: idx >= 4 ? '#10b981' : idx >= 2 ? '#38bdf8' : '#64748b',
+                              }}
+                            />
+                          </div>
+                          <div className="muted">設{idx + 1}</div>
+                          <div>{p.toFixed(0)}%</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {m.memo && <div className="muted" style={{ marginTop: '8px' }}>💬 {m.memo}</div>}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
