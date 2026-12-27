@@ -7,6 +7,7 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import { db, ensureAuth } from './firebase';
+import { estimateSettings, getMachineSpec, MACHINE_SPECS } from './bayes';
 
 interface MemberStatus {
   uid: string;
@@ -46,7 +47,7 @@ export default function App() {
   });
 
   const [name, setName] = useState<string>(() => localStorage.getItem('sl_nickname') || '');
-  const [machine, setMachine] = useState<string>('マイジャグラーⅥ');
+  const [machine, setMachine] = useState<string>(MACHINE_SPECS[0].name);
   const [unitNo, setUnitNo] = useState<string>('');
   const [games, setGames] = useState<number>(0);
   const [big, setBig] = useState<number>(0);
@@ -77,7 +78,7 @@ export default function App() {
           list.push({
             uid: docSnap.id,
             name: data.name || '名無し',
-            machine: data.machine || '',
+            machine: data.machine || MACHINE_SPECS[0].name,
             unitNo: data.unitNo || '',
             games: Number(data.games) || 0,
             big: Number(data.big) || 0,
@@ -86,7 +87,7 @@ export default function App() {
           });
           // 自分のデータが既にあればフォームへ反映
           if (docSnap.id === uid) {
-            setMachine(data.machine || 'マイジャグラーⅥ');
+            setMachine(data.machine || MACHINE_SPECS[0].name);
             setUnitNo(data.unitNo || '');
             setGames(Number(data.games) || 0);
             setBig(Number(data.big) || 0);
@@ -200,200 +201,4 @@ export default function App() {
       )}
 
       {!uid ? (
-        <div className="card muted">Firebase へ接続中...</div>
-      ) : !joinedRoom ? (
-        /* ロビー画面（ルーム作成・参加） */
-        <div className="card">
-          <div className="mb-12">
-            <label className="label">ニックネーム（仲間に表示されます）</label>
-            <input
-              type="text"
-              placeholder="例：タカ"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-
-          <div className="mb-12">
-            <button className="btn-primary" onClick={handleCreateRoom}>
-              新しいルームを作成して開始
-            </button>
-          </div>
-
-          <hr style={{ borderColor: 'var(--border)', margin: '16px 0' }} />
-
-          <div className="mb-8">
-            <label className="label">招待コードで参加（6文字）</label>
-            <div className="row">
-              <input
-                type="text"
-                placeholder="例：AB34XY"
-                value={roomId}
-                onChange={(e) => setRoomId(e.target.value.toUpperCase())}
-              />
-              <button onClick={handleJoinRoom} style={{ whiteSpace: 'nowrap' }}>
-                参加
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        /* リアルタイム稼働ボード */
-        <>
-          <div className="muted mb-8">
-            ルーム: <strong>{joinedRoom}</strong>（参加中: {members.length}人）
-          </div>
-
-          {/* 自分の入力パネル（少タップ操作） */}
-          <div className="card mine">
-            <div className="row mb-8">
-              <div style={{ flex: 2 }}>
-                <label className="label">機種名</label>
-                <input
-                  type="text"
-                  value={machine}
-                  onChange={(e) => setMachine(e.target.value)}
-                  onBlur={() => syncMyStatus()}
-                />
-              </div>
-              <div style={{ flex: 1 }}>
-                <label className="label">台番</label>
-                <input
-                  type="text"
-                  placeholder="811"
-                  value={unitNo}
-                  onChange={(e) => setUnitNo(e.target.value)}
-                  onBlur={() => syncMyStatus()}
-                />
-              </div>
-            </div>
-
-            <div className="stat-grid">
-              <div className="stat-box">
-                <div className="stat-label">総回転</div>
-                <div className="stat-val">{games}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">BIG</div>
-                <div className="stat-val" style={{ color: '#fb7185' }}>{big}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">REG</div>
-                <div className="stat-val" style={{ color: '#60a5fa' }}>{reg}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">合算</div>
-                <div className="stat-val" style={{ color: '#34d399' }}>
-                  {formatProb(games, big + reg)}
-                </div>
-              </div>
-            </div>
-
-            <div className="row mb-8">
-              <button
-                className="btn-big"
-                onClick={() => {
-                  const next = big + 1;
-                  setBig(next);
-                  syncMyStatus({ big: next });
-                }}
-              >
-                +1 BIG
-              </button>
-              <button
-                className="btn-reg"
-                onClick={() => {
-                  const next = reg + 1;
-                  setReg(next);
-                  syncMyStatus({ reg: next });
-                }}
-              >
-                +1 REG
-              </button>
-            </div>
-
-            <div className="row mb-8">
-              {[50, 100, 500].map((step) => (
-                <button
-                  key={step}
-                  className="btn-sm"
-                  style={{ flex: 1 }}
-                  onClick={() => {
-                    const next = games + step;
-                    setGames(next);
-                    syncMyStatus({ games: next });
-                  }}
-                >
-                  +{step}G
-                </button>
-              ))}
-              <button
-                className="btn-sm"
-                onClick={() => {
-                  const next = Math.max(0, games - 50);
-                  setGames(next);
-                  syncMyStatus({ games: next });
-                }}
-              >
-                -50
-              </button>
-            </div>
-
-            <div className="row">
-              <input
-                type="text"
-                placeholder="ひとことメモ（例：ぶどう良好、周囲強め）"
-                value={memo}
-                onChange={(e) => setMemo(e.target.value)}
-                onBlur={() => syncMyStatus()}
-              />
-              <button className="btn-sm" onClick={() => syncMyStatus()}>
-                反映
-              </button>
-            </div>
-          </div>
-
-          {/* 仲間一覧ボード */}
-          <div className="muted mb-8">リアルタイム稼働一覧</div>
-          {members.map((m) => (
-            <div key={m.uid} className={`card ${m.uid === uid ? 'mine' : ''}`}>
-              <div className="row space-between mb-8">
-                <strong>
-                  {m.name} {m.uid === uid && <span className="muted">(自分)</span>}
-                </strong>
-                <span className="muted">
-                  {m.machine} {m.unitNo ? `#${m.unitNo}` : ''}
-                </span>
-              </div>
-              <div className="stat-grid">
-                <div className="stat-box">
-                  <div className="stat-label">総回転</div>
-                  <div className="stat-val">{m.games}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">BIG</div>
-                  <div className="stat-val" style={{ color: '#fb7185' }}>
-                    {m.big} ({formatProb(m.games, m.big)})
-                  </div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">REG</div>
-                  <div className="stat-val" style={{ color: '#60a5fa' }}>
-                    {m.reg} ({formatProb(m.games, m.reg)})
-                  </div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">合算</div>
-                  <div className="stat-val" style={{ color: '#34d399' }}>
-                    {formatProb(m.games, m.big + m.reg)}
-                  </div>
-                </div>
-              </div>
-              {m.memo && <div className="muted">💬 {m.memo}</div>}
-            </div>
-          ))}
-        </>
-      )}
-    </div>
-  );
-}
+        <div className="card muted">Firebase へ
