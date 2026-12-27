@@ -170,7 +170,7 @@ export default function App() {
   const [roomCreatorUid, setRoomCreatorUid] = useState<string>('');
   const [roomDefaultStore, setRoomDefaultStore] = useState<string>('');
 
-  // ホール全体傾向ピン留め
+  // 共有メモ・連絡（ピン留め）
   const [hallMemo, setHallMemo] = useState<string>('');
   const [hallMemoDraft, setHallMemoDraft] = useState<string>('');
   const [showHallMemoEdit, setShowHallMemoEdit] = useState<boolean>(false);
@@ -226,6 +226,7 @@ export default function App() {
   const [copied, setCopied] = useState<boolean>(false);
 
   const [showMyInput, setShowMyInput] = useState<boolean>(false);
+  const [showBasicEdit, setShowBasicEdit] = useState<boolean>(false);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -315,7 +316,7 @@ export default function App() {
       .catch((err) => setAuthError(`認証エラー: ${err.message}`));
   }, []);
 
-  // ルーム設定（事前分布・開設者・初期店舗・ホール傾向メモ）の購読
+  // ルーム設定（事前分布・開設者・初期店舗・共有メモ）の購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
     const roomRef = doc(db, 'rooms', joinedRoom);
@@ -619,7 +620,7 @@ export default function App() {
     vibrateTap();
     const today = new Date().toLocaleDateString('ja-JP');
     const lines = [`【Slot Live 稼働まとめ】${today} (ルーム: ${joinedRoom} / 事前分布: ${prior})`];
-    if (hallMemo) lines.push(`📌 ホール傾向: ${hallMemo}`);
+    if (hallMemo) lines.push(`📌 共有メモ・連絡: ${hallMemo}`);
     for (const m of members) {
       const spec = getMachineSpec(m.machine);
       const mIsAT = spec?.type === 'AT';
@@ -730,6 +731,7 @@ export default function App() {
     setHallMemo('');
     setSelectedUid(null);
     setShowMyInput(false);
+    setShowBasicEdit(false);
     setChatTargetUid('ALL');
     setActiveTab('board');
     window.history.replaceState(null, '', window.location.pathname);
@@ -781,6 +783,7 @@ export default function App() {
   const selectedMember = members.find((m) => m.uid === selectedUid) || null;
   const otherMembers = members.filter((m) => m.uid !== uid);
   const isRoomCreator = Boolean(uid && roomCreatorUid && uid === roomCreatorUid);
+  const myStatusInfo = getStatusInfo(status);
 
   return (
     <div className="container">
@@ -1030,7 +1033,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* ホール全体傾向のピン留めボード（折りたたみ編集式） */}
+              {/* 共有メモ・連絡（ピン留めボード） */}
               <div
                 className="island-bar"
                 style={{
@@ -1040,7 +1043,7 @@ export default function App() {
               >
                 <div className="row space-between">
                   <span style={{ color: '#d8b4fe', fontWeight: 700, fontSize: '0.76rem' }}>
-                    📌 ホール傾向メモ
+                    📌 共有メモ・連絡
                   </span>
                   <button
                     className="btn-sm"
@@ -1058,7 +1061,7 @@ export default function App() {
                   <div className="row" style={{ marginTop: '6px' }}>
                     <input
                       type="text"
-                      placeholder="例：末尾7強め / マイジャグ島ベース高"
+                      placeholder="例：12:30入口集合 / 末尾7強め / マイジャグ島ベース高"
                       value={hallMemoDraft}
                       style={{ minHeight: '38px', padding: '6px 10px', fontSize: '0.82rem' }}
                       onChange={(e) => setHallMemoDraft(e.target.value)}
@@ -1073,166 +1076,312 @@ export default function App() {
                   </div>
                 ) : (
                   <div style={{ marginTop: '4px', fontSize: '0.78rem', color: hallMemo ? '#f8fafc' : '#94a3b8' }}>
-                    {hallMemo || '未記入（例：末尾傾向や全台系候補を全員で共有できます）'}
+                    {hallMemo || '未記入（例：集合時間や連絡事項、ホール傾向を全員で共有できます）'}
                   </div>
                 )}
               </div>
 
-              {/* 自分の台 入力パネル */}
-              {showMyInput && (
-                <div className="card mine">
-                  <div className="row mb-8">
-                    <div style={{ flex: 1.2 }}>
-                      <label className="label">稼働店舗</label>
-                      <input
-                        type="text"
-                        placeholder="例：新開地店"
-                        value={store}
-                        onChange={(e) => setStore(e.target.value)}
-                        onBlur={() => syncMyStatus()}
-                      />
-                    </div>
-                    <div style={{ flex: 1 }}>
-                      <label className="label">状態</label>
-                      <select
-                        value={status}
-                        onChange={(e) => {
-                          const nextSt = e.target.value as PlayStatus;
-                          setStatus(nextSt);
-                          const nextBreakStart =
-                            nextSt === 'break' ? breakStart || getNowHHMM() : '';
-                          setBreakStart(nextBreakStart);
-                          syncMyStatus({ status: nextSt, breakStart: nextBreakStart });
+              {/* 入力中に仲間の状況を常時確認できるコンパクトLIVEバー（案A） */}
+              {showMyInput && otherMembers.length > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '6px',
+                    overflowX: 'auto',
+                    padding: '4px 2px 8px',
+                    marginBottom: '4px',
+                    WebkitOverflowScrolling: 'touch',
+                  }}
+                >
+                  {otherMembers.map((m) => {
+                    const spec = getMachineSpec(m.machine);
+                    const mIsAT = spec?.type === 'AT';
+                    const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
+                    const res = estimateSettings(spec, m.games, m.big, m.reg, {
+                      prior,
+                      allowedSettings: allowed,
+                    });
+                    const probText = mIsAT
+                      ? formatProb(m.games, m.big)
+                      : formatProb(m.games, m.big + m.reg);
+                    const badge = formatConfirmBadge(m.confirmMin);
+                    const isSelected = selectedUid === m.uid;
+
+                    return (
+                      <button
+                        key={m.uid}
+                        type="button"
+                        onClick={() => {
+                          vibrateTap();
+                          setSelectedUid(isSelected ? null : m.uid);
+                        }}
+                        style={{
+                          flex: '0 0 auto',
+                          minHeight: 'auto',
+                          padding: '5px 9px',
+                          borderRadius: '8px',
+                          textAlign: 'left',
+                          background: isSelected ? 'rgba(56,189,248,0.2)' : '#0f172a',
+                          border: isSelected ? '1px solid #38bdf8' : '1px solid #334155',
+                          opacity: m.status === 'done' ? 0.6 : 1,
                         }}
                       >
-                        <option value="playing">🟢 稼働中</option>
-                        <option value="break">☕ 休憩中</option>
-                        <option value="done">🏁 撤収</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {storeHistory.length > 0 && (
-                    <div className="chip-row mb-8">
-                      {storeHistory.map((st) => (
-                        <span
-                          key={st}
-                          className="store-chip"
-                          onClick={() => {
-                            vibrateTap();
-                            setStore(st);
-                            syncMyStatus({ store: st });
-                          }}
-                        >
-                          {st}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {status === 'break' && (
-                    <div
-                      style={{
-                        background: 'rgba(245,158,11,0.1)',
-                        border: '1px solid rgba(245,158,11,0.4)',
-                        borderRadius: '10px',
-                        padding: '8px 10px',
-                        marginBottom: '10px',
-                      }}
-                    >
-                      <div className="row space-between mb-8">
-                        <span style={{ fontSize: '0.76rem', color: '#fbbf24', fontWeight: 700 }}>
-                          ☕ 休憩メモ（戻り予定: {calcReturnHHMM(breakStart, breakMins)}）
-                        </span>
-                        <button
-                          className="btn-sm"
-                          style={{ minHeight: '30px', fontSize: '0.7rem' }}
-                          onClick={() => {
-                            const now = getNowHHMM();
-                            setBreakStart(now);
-                            syncMyStatus({ breakStart: now });
-                          }}
-                        >
-                          今を開始時刻に
-                        </button>
-                      </div>
-                      <div className="row">
-                        <input
-                          type="time"
-                          value={breakStart}
-                          style={{ flex: 1, minHeight: '38px', padding: '6px 8px' }}
-                          onChange={(e) => {
-                            setBreakStart(e.target.value);
-                            syncMyStatus({ breakStart: e.target.value });
-                          }}
-                        />
-                        <div className="row" style={{ gap: '4px' }}>
-                          {BREAK_MIN_OPTIONS.map((m) => (
-                            <button
-                              key={m}
-                              className="btn-sm"
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', fontWeight: 700, color: '#f8fafc' }}>
+                          <span>
+                            {m.status === 'break' ? '☕' : m.status === 'done' ? '🏁' : '🟢'} {m.name}
+                          </span>
+                          {badge && (
+                            <span
                               style={{
-                                minHeight: '38px',
-                                padding: '4px 7px',
-                                fontSize: '0.72rem',
-                                background: breakMins === m ? '#d97706' : '#1e293b',
-                              }}
-                              onClick={() => {
-                                vibrateTap();
-                                setBreakMins(m);
-                                syncMyStatus({ breakMins: m });
+                                fontSize: '0.6rem',
+                                padding: '0px 4px',
+                                borderRadius: '3px',
+                                background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
+                                color: '#fff',
                               }}
                             >
-                              {m}分
-                            </button>
+                              {badge}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.68rem', color: '#cbd5e1', marginTop: '2px', whiteSpace: 'nowrap' }}>
+                          <span style={{ color: '#34d399', fontWeight: 700 }}>{probText}</span>
+                          <span style={{ margin: '0 4px', opacity: 0.5 }}>|</span>
+                          <span style={{ color: res && res.expectedPayout >= 100 ? '#34d399' : '#f87171', fontWeight: 700 }}>
+                            {res ? `${res.expectedPayout.toFixed(1)}%` : '---'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 自分の台 入力パネル（基本情報折りたたみ式） */}
+              {showMyInput && (
+                <div className="card mine">
+                  {/* 1行要約バー（タップで基本情報を開閉） */}
+                  <div
+                    className="row space-between mb-8"
+                    style={{
+                      background: '#0b1120',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        minWidth: 0,
+                        flex: 1,
+                        fontSize: '0.76rem',
+                      }}
+                    >
+                      <span
+                        className="status-badge"
+                        style={{ color: myStatusInfo.color, background: myStatusInfo.bg, flexShrink: 0 }}
+                      >
+                        {myStatusInfo.label}
+                      </span>
+                      <span
+                        style={{
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          color: '#e2e8f0',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {store ? `[${store}] ` : ''}
+                        {machine}
+                        {unitNo ? ` #${unitNo}` : ''}
+                      </span>
+                      {note && <span title={note} style={{ flexShrink: 0 }}>📝</span>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      style={{
+                        minHeight: '28px',
+                        padding: '2px 8px',
+                        fontSize: '0.7rem',
+                        whiteSpace: 'nowrap',
+                        background: showBasicEdit ? '#475569' : '#1e293b',
+                      }}
+                      onClick={() => {
+                        vibrateTap();
+                        setShowBasicEdit((v) => !v);
+                      }}
+                    >
+                      {showBasicEdit ? '閉じる ▲' : '台・状態 ▼'}
+                    </button>
+                  </div>
+
+                  {/* 折りたたみ領域：店舗・状態・機種・台番・挙動メモ */}
+                  {showBasicEdit && (
+                    <div
+                      style={{
+                        paddingBottom: '10px',
+                        marginBottom: '10px',
+                        borderBottom: '1px solid var(--border)',
+                      }}
+                    >
+                      <div className="row mb-8">
+                        <div style={{ flex: 1.2 }}>
+                          <label className="label">稼働店舗</label>
+                          <input
+                            type="text"
+                            placeholder="例：新開地店"
+                            value={store}
+                            onChange={(e) => setStore(e.target.value)}
+                            onBlur={() => syncMyStatus()}
+                          />
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <label className="label">状態</label>
+                          <select
+                            value={status}
+                            onChange={(e) => {
+                              const nextSt = e.target.value as PlayStatus;
+                              setStatus(nextSt);
+                              const nextBreakStart =
+                                nextSt === 'break' ? breakStart || getNowHHMM() : '';
+                              setBreakStart(nextBreakStart);
+                              syncMyStatus({ status: nextSt, breakStart: nextBreakStart });
+                            }}
+                          >
+                            <option value="playing">🟢 稼働中</option>
+                            <option value="break">☕ 休憩中</option>
+                            <option value="done">🏁 撤収</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {storeHistory.length > 0 && (
+                        <div className="chip-row mb-8">
+                          {storeHistory.map((st) => (
+                            <span
+                              key={st}
+                              className="store-chip"
+                              onClick={() => {
+                                vibrateTap();
+                                setStore(st);
+                                syncMyStatus({ store: st });
+                              }}
+                            >
+                              {st}
+                            </span>
                           ))}
                         </div>
+                      )}
+
+                      {status === 'break' && (
+                        <div
+                          style={{
+                            background: 'rgba(245,158,11,0.1)',
+                            border: '1px solid rgba(245,158,11,0.4)',
+                            borderRadius: '10px',
+                            padding: '8px 10px',
+                            marginBottom: '10px',
+                          }}
+                        >
+                          <div className="row space-between mb-8">
+                            <span style={{ fontSize: '0.76rem', color: '#fbbf24', fontWeight: 700 }}>
+                              ☕ 休憩メモ（戻り予定: {calcReturnHHMM(breakStart, breakMins)}）
+                            </span>
+                            <button
+                              className="btn-sm"
+                              style={{ minHeight: '30px', fontSize: '0.7rem' }}
+                              onClick={() => {
+                                const now = getNowHHMM();
+                                setBreakStart(now);
+                                syncMyStatus({ breakStart: now });
+                              }}
+                            >
+                              今を開始時刻に
+                            </button>
+                          </div>
+                          <div className="row">
+                            <input
+                              type="time"
+                              value={breakStart}
+                              style={{ flex: 1, minHeight: '38px', padding: '6px 8px' }}
+                              onChange={(e) => {
+                                setBreakStart(e.target.value);
+                                syncMyStatus({ breakStart: e.target.value });
+                              }}
+                            />
+                            <div className="row" style={{ gap: '4px' }}>
+                              {BREAK_MIN_OPTIONS.map((m) => (
+                                <button
+                                  key={m}
+                                  className="btn-sm"
+                                  style={{
+                                    minHeight: '38px',
+                                    padding: '4px 7px',
+                                    fontSize: '0.72rem',
+                                    background: breakMins === m ? '#d97706' : '#1e293b',
+                                  }}
+                                  onClick={() => {
+                                    vibrateTap();
+                                    setBreakMins(m);
+                                    syncMyStatus({ breakMins: m });
+                                  }}
+                                >
+                                  {m}分
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="row mb-8">
+                        <div style={{ flex: 2 }}>
+                          <label className="label">機種名</label>
+                          <select
+                            value={machine}
+                            onChange={(e) => {
+                              const nextMachine = e.target.value;
+                              setMachine(nextMachine);
+                              setConfirmMin(0);
+                              syncMyStatus({ machine: nextMachine, confirmMin: 0 });
+                            }}
+                          >
+                            {MACHINE_SPECS.map((spec) => (
+                              <option key={spec.id} value={spec.name}>
+                                [{spec.type}] {spec.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <label className="label">台番</label>
+                          <input
+                            type="text"
+                            placeholder="811"
+                            value={unitNo}
+                            onChange={(e) => setUnitNo(e.target.value)}
+                            onBlur={() => syncMyStatus()}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="label">示唆・挙動メモ（任意・仲間に共有）</label>
+                        <input
+                          type="text"
+                          placeholder="例：直撃1回、高設定示唆強×2、ぶどう良好"
+                          value={note}
+                          onChange={(e) => setNote(e.target.value)}
+                          onBlur={() => syncMyStatus()}
+                        />
                       </div>
                     </div>
                   )}
-
-                  <div className="row mb-8">
-                    <div style={{ flex: 2 }}>
-                      <label className="label">機種名</label>
-                      <select
-                        value={machine}
-                        onChange={(e) => {
-                          const nextMachine = e.target.value;
-                          setMachine(nextMachine);
-                          setConfirmMin(0);
-                          syncMyStatus({ machine: nextMachine, confirmMin: 0 });
-                        }}
-                      >
-                        {MACHINE_SPECS.map((spec) => (
-                          <option key={spec.id} value={spec.name}>
-                            [{spec.type}] {spec.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div style={{ flex: 1 }}>
-                      <label className="label">台番</label>
-                      <input
-                        type="text"
-                        placeholder="811"
-                        value={unitNo}
-                        onChange={(e) => setUnitNo(e.target.value)}
-                        onBlur={() => syncMyStatus()}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 示唆・挙動 1行メモ */}
-                  <div className="mb-8">
-                    <label className="label">示唆・挙動メモ（任意・仲間に共有）</label>
-                    <input
-                      type="text"
-                      placeholder="例：直撃1回、高設定示唆強×2、ぶどう良好"
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      onBlur={() => syncMyStatus()}
-                    />
-                  </div>
 
                   <div className="row space-between mb-8">
                     <span className="muted" style={{ fontSize: '0.76rem' }}>
