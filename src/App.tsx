@@ -1,10 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  addDoc,
   collection,
   doc,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
+  Timestamp,
 } from 'firebase/firestore';
 import { db, ensureAuth } from './firebase';
 import { estimateSettings, getMachineSpec, MACHINE_SPECS } from './bayes';
@@ -17,9 +22,26 @@ interface MemberStatus {
   games: number;
   big: number;
   reg: number;
-  grape: number;
-  memo: string;
 }
+
+interface ChatMessage {
+  id: string;
+  uid: string;
+  name: string;
+  text: string;
+  createdAt: Timestamp | null;
+}
+
+const QUICK_STAMPS = [
+  '🎉 当たり！',
+  '🔥 アツい！',
+  '😆 順調',
+  '😭 ハマり中…',
+  '👀 周囲強め',
+  '🤔 移動検討',
+  '☕ 休憩・飯',
+  '👍 了解！',
+];
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -30,25 +52,25 @@ function generateRoomCode(): string {
   return code;
 }
 
-function formatProb(games: number, count: number, digits = 1): string {
+function formatProb(games: number, count: number): string {
   if (games <= 0 || count <= 0) return '---';
-  return `1/${(games / count).toFixed(digits)}`;
+  return `1/${(games / count).toFixed(1)}`;
 }
 
-function renderBayesBlock(
-  machineName: string,
-  games: number,
-  big: number,
-  reg: number,
-  grape: number
-) {
+function formatTime(ts: Timestamp | null): string {
+  if (!ts) return '';
+  const d = ts.toDate();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderBayesBlock(machineName: string, games: number, big: number, reg: number) {
   const spec = getMachineSpec(machineName);
-  const res = estimateSettings(spec, games, big, reg, grape);
+  const res = estimateSettings(spec, games, big, reg, 0);
   if (!res) return null;
 
   return (
-    <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
-      <div className="row space-between" style={{ fontSize: '0.8rem', marginBottom: '6px' }}>
+    <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+      <div className="row space-between" style={{ fontSize: '0.78rem', marginBottom: '5px' }}>
         <span className="muted">
           期待割{' '}
           <strong style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
@@ -72,10 +94,10 @@ function renderBayesBlock(
         {res.probs.map((p, idx) => {
           const st = res.settings[idx];
           return (
-            <div key={st} style={{ textAlign: 'center', fontSize: '0.7rem' }}>
+            <div key={st} style={{ textAlign: 'center', fontSize: '0.68rem' }}>
               <div
                 style={{
-                  height: '26px',
+                  height: '22px',
                   background: '#0f172a',
                   borderRadius: '4px',
                   display: 'flex',
@@ -119,24 +141,28 @@ export default function App() {
   const [games, setGames] = useState<number>(0);
   const [big, setBig] = useState<number>(0);
   const [reg, setReg] = useState<number>(0);
-  const [grape, setGrape] = useState<number>(0);
-  const [memo, setMemo] = useState<string>('');
 
   const [members, setMembers] = useState<MemberStatus[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatText, setChatText] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
 
+  // UI開閉状態（デフォルトは閉じてミニカード＋チャットを優先表示）
+  const [showMyInput, setShowMyInput] = useState<boolean>(false);
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
+
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
   const currentSpec = getMachineSpec(machine) || MACHINE_SPECS[0];
   const isAT = currentSpec.type === 'AT';
-  const hasGrape = currentSpec.type === 'A' && Boolean(currentSpec.grapeDenom);
 
-  // 1. 起動時に匿名認証を実行
+  // 1. 起動時に匿名認証
   useEffect(() => {
     ensureAuth()
       .then((id) => setUid(id))
       .catch((err) => setAuthError(`認証エラー: ${err.message}`));
   }, []);
 
-  // 2. ルーム参加中、メンバー一覧をリアルタイム購読
+  // 2. メンバー稼働状況のリアルタイム購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
 
@@ -156,8 +182,6 @@ export default function App() {
             games: Number(data.games) || 0,
             big: Number(data.big) || 0,
             reg: Number(data.reg) || 0,
-            grape: Number(data.grape) || 0,
-            memo: data.memo || '',
           });
           if (docSnap.id === uid) {
             setMachine(mName);
@@ -165,38 +189,79 @@ export default function App() {
             setGames(Number(data.games) || 0);
             setBig(Number(data.big) || 0);
             setReg(Number(data.reg) || 0);
-            setGrape(Number(data.grape) || 0);
-            setMemo(data.memo || '');
           }
         });
+        // 自分を先頭に表示
+        list.sort((a, b) => (a.uid === uid ? -1 : b.uid === uid ? 1 : 0));
         setMembers(list);
       },
-      (err) => {
-        setAuthError(`同期エラー: ${err.message}`);
-      }
+      (err) => setAuthError(`同期エラー: ${err.message}`)
     );
 
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // 自分のステータスをFirestoreへ即時送信
+  // 3. ライブチャットのリアルタイム購読（最新50件）
+  useEffect(() => {
+    if (!uid || !joinedRoom) return;
+
+    const q = query(
+      collection(db, 'rooms', joinedRoom, 'messages'),
+      orderBy('createdAt', 'desc'),
+      limit(50)
+    );
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const list: ChatMessage[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        list.push({
+          id: docSnap.id,
+          uid: d.uid || '',
+          name: d.name || '名無し',
+          text: d.text || '',
+          createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
+        });
+      });
+      setMessages(list.reverse());
+    });
+
+    return () => unsubscribe();
+  }, [uid, joinedRoom]);
+
+  // 新着メッセージ時に自動で最下部へスクロール
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length]);
+
   const syncMyStatus = async (override?: Partial<MemberStatus>) => {
     if (!uid || !joinedRoom) return;
-    const payload = {
-      name: override?.name ?? (name.trim() || 'メンバー'),
-      machine: override?.machine ?? machine,
-      unitNo: override?.unitNo ?? unitNo,
-      games: override?.games ?? games,
-      big: override?.big ?? big,
-      reg: override?.reg ?? reg,
-      grape: override?.grape ?? grape,
-      memo: override?.memo ?? memo,
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(doc(db, 'rooms', joinedRoom, 'members', uid), payload, { merge: true });
+    await setDoc(
+      doc(db, 'rooms', joinedRoom, 'members', uid),
+      {
+        name: override?.name ?? (name.trim() || 'メンバー'),
+        machine: override?.machine ?? machine,
+        unitNo: override?.unitNo ?? unitNo,
+        games: override?.games ?? games,
+        big: override?.big ?? big,
+        reg: override?.reg ?? reg,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   };
 
-  // ルーム作成
+  const handleSendMessage = async (textToSend?: string) => {
+    const body = (textToSend ?? chatText).trim();
+    if (!uid || !joinedRoom || !body) return;
+    if (!textToSend) setChatText('');
+    await addDoc(collection(db, 'rooms', joinedRoom, 'messages'), {
+      uid,
+      name: name.trim() || 'メンバー',
+      text: body,
+      createdAt: serverTimestamp(),
+    });
+  };
+
   const handleCreateRoom = async () => {
     if (!uid) return;
     const newCode = generateRoomCode();
@@ -216,13 +281,10 @@ export default function App() {
       games: 0,
       big: 0,
       reg: 0,
-      grape: 0,
-      memo: '',
       updatedAt: serverTimestamp(),
     });
   };
 
-  // 既存ルームへ参加
   const handleJoinRoom = async () => {
     const code = roomId.trim().toUpperCase();
     if (!uid || !code) return;
@@ -250,8 +312,13 @@ export default function App() {
   const handleLeave = () => {
     setJoinedRoom('');
     setMembers([]);
+    setMessages([]);
+    setSelectedUid(null);
+    setShowMyInput(false);
     window.history.replaceState(null, '', window.location.pathname);
   };
+
+  const selectedMember = members.find((m) => m.uid === selectedUid) || null;
 
   return (
     <div className="container">
@@ -289,15 +356,12 @@ export default function App() {
               onChange={(e) => setName(e.target.value)}
             />
           </div>
-
           <div className="mb-12">
             <button className="btn-primary" onClick={handleCreateRoom}>
               新しいルームを作成して開始
             </button>
           </div>
-
-          <hr style={{ borderColor: 'var(--border)', margin: '16px 0' }} />
-
+          <hr style={{ borderColor: 'var(--border)', margin: '14px 0' }} />
           <div className="mb-8">
             <label className="label">招待コードで参加（6文字）</label>
             <div className="row">
@@ -314,258 +378,209 @@ export default function App() {
           </div>
         </div>
       ) : (
-        /* リアルタイム稼働ボード */
+        /* ライブ稼働ボード ＋ チャット */
         <>
-          <div className="muted mb-8">
-            ルーム: <strong>{joinedRoom}</strong>（参加中: {members.length}人）
+          <div className="row space-between mb-8">
+            <span className="muted">
+              ルーム: <strong>{joinedRoom}</strong>（{members.length}人）
+            </span>
+            <button
+              className="btn-sm"
+              style={{ background: showMyInput ? '#475569' : '#0284c7' }}
+              onClick={() => setShowMyInput((v) => !v)}
+            >
+              {showMyInput ? '入力を閉じる ▲' : '✏️ 自分の台を入力'}
+            </button>
           </div>
 
-          {/* 自分の入力パネル */}
-          <div className="card mine">
-            <div className="row mb-8">
-              <div style={{ flex: 2 }}>
-                <label className="label">機種名（全{MACHINE_SPECS.length}機種）</label>
-                <select
-                  value={machine}
-                  onChange={(e) => {
-                    const nextMachine = e.target.value;
-                    setMachine(nextMachine);
-                    syncMyStatus({ machine: nextMachine });
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid var(--border)',
-                    background: '#0f172a',
-                    color: 'var(--text)',
-                    fontSize: '0.95rem',
-                  }}
-                >
-                  {MACHINE_SPECS.map((spec) => (
-                    <option key={spec.id} value={spec.name}>
-                      [{spec.type}] {spec.name}
-                    </option>
-                  ))}
-                </select>
+          {/* 自分の台 入力パネル（開閉式） */}
+          {showMyInput && (
+            <div className="card mine">
+              <div className="row mb-8">
+                <div style={{ flex: 2 }}>
+                  <label className="label">機種名</label>
+                  <select
+                    value={machine}
+                    onChange={(e) => {
+                      const nextMachine = e.target.value;
+                      setMachine(nextMachine);
+                      syncMyStatus({ machine: nextMachine });
+                    }}
+                  >
+                    {MACHINE_SPECS.map((spec) => (
+                      <option key={spec.id} value={spec.name}>
+                        [{spec.type}] {spec.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label className="label">台番</label>
+                  <input
+                    type="text"
+                    placeholder="811"
+                    value={unitNo}
+                    onChange={(e) => setUnitNo(e.target.value)}
+                    onBlur={() => syncMyStatus()}
+                  />
+                </div>
               </div>
-              <div style={{ flex: 1 }}>
-                <label className="label">台番</label>
-                <input
-                  type="text"
-                  placeholder="811"
-                  value={unitNo}
-                  onChange={(e) => setUnitNo(e.target.value)}
-                  onBlur={() => syncMyStatus()}
-                />
-              </div>
-            </div>
 
-            {/* ステータス表示 */}
-            {isAT ? (
-              <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                <div className="stat-box">
-                  <div className="stat-label">通常時G</div>
-                  <div className="stat-val">{games}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">{currentSpec.hitLabel || '初当り'}</div>
-                  <div className="stat-val" style={{ color: '#fb7185' }}>{big}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">初当り確率</div>
-                  <div className="stat-val" style={{ color: '#34d399' }}>
-                    {formatProb(games, big)}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="stat-grid">
-                <div className="stat-box">
-                  <div className="stat-label">総回転</div>
-                  <div className="stat-val">{games}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">BIG</div>
-                  <div className="stat-val" style={{ color: '#fb7185' }}>{big}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">REG</div>
-                  <div className="stat-val" style={{ color: '#60a5fa' }}>{reg}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">合算</div>
-                  <div className="stat-val" style={{ color: '#34d399' }}>
-                    {formatProb(games, big + reg)}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ボーナス・初当り入力ボタン */}
-            <div className="row mb-8">
-              <button
-                className="btn-big"
-                onClick={() => {
-                  const next = big + 1;
-                  setBig(next);
-                  syncMyStatus({ big: next });
-                }}
-              >
-                {isAT ? `+1 ${currentSpec.hitLabel || '初当り'}` : '+1 BIG'}
-              </button>
-              {isAT ? (
+              <div className="row mb-8">
                 <button
-                  className="btn-sm"
+                  className="btn-big"
                   onClick={() => {
-                    const next = Math.max(0, big - 1);
+                    const next = big + 1;
                     setBig(next);
                     syncMyStatus({ big: next });
                   }}
                 >
-                  -1
+                  {isAT ? `+1 ${currentSpec.hitLabel || '初当り'} (${big})` : `+1 BIG (${big})`}
                 </button>
-              ) : (
-                <button
-                  className="btn-reg"
-                  onClick={() => {
-                    const next = reg + 1;
-                    setReg(next);
-                    syncMyStatus({ reg: next });
-                  }}
-                >
-                  +1 REG
-                </button>
-              )}
-            </div>
-
-            {/* ぶどう（小役）カウンター（対応機種のみ表示） */}
-            {hasGrape && (
-              <div
-                className="row mb-8"
-                style={{
-                  background: '#0f172a',
-                  padding: '8px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border)',
-                }}
-              >
-                <div style={{ flex: 1 }}>
-                  <div className="stat-label">ぶどう</div>
-                  <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#a78bfa' }}>
-                    {grape}回 ({formatProb(games, grape, 2)})
-                  </div>
-                </div>
-                <button
-                  className="btn-sm"
-                  style={{ background: '#7c3aed' }}
-                  onClick={() => {
-                    const next = grape + 1;
-                    setGrape(next);
-                    syncMyStatus({ grape: next });
-                  }}
-                >
-                  +1
-                </button>
-                <button
-                  className="btn-sm"
-                  style={{ background: '#6d28d9' }}
-                  onClick={() => {
-                    const next = grape + 10;
-                    setGrape(next);
-                    syncMyStatus({ grape: next });
-                  }}
-                >
-                  +10
-                </button>
-                <button
-                  className="btn-sm"
-                  onClick={() => {
-                    const next = Math.max(0, grape - 1);
-                    setGrape(next);
-                    syncMyStatus({ grape: next });
-                  }}
-                >
-                  -1
-                </button>
+                {isAT ? (
+                  <button
+                    className="btn-sm"
+                    onClick={() => {
+                      const next = Math.max(0, big - 1);
+                      setBig(next);
+                      syncMyStatus({ big: next });
+                    }}
+                  >
+                    -1
+                  </button>
+                ) : (
+                  <button
+                    className="btn-reg"
+                    onClick={() => {
+                      const next = reg + 1;
+                      setReg(next);
+                      syncMyStatus({ reg: next });
+                    }}
+                  >
+                    +1 REG ({reg})
+                  </button>
+                )}
               </div>
-            )}
 
-            {/* 回転数入力ボタン */}
-            <div className="row mb-8">
-              {[50, 100, 500].map((step) => (
+              <div className="row mb-8">
+                {[50, 100, 500].map((step) => (
+                  <button
+                    key={step}
+                    className="btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      const next = games + step;
+                      setGames(next);
+                      syncMyStatus({ games: next });
+                    }}
+                  >
+                    +{step}G
+                  </button>
+                ))}
                 <button
-                  key={step}
                   className="btn-sm"
-                  style={{ flex: 1 }}
                   onClick={() => {
-                    const next = games + step;
+                    const next = Math.max(0, games - 50);
                     setGames(next);
                     syncMyStatus({ games: next });
                   }}
                 >
-                  +{step}G
+                  -50
                 </button>
-              ))}
-              <button
-                className="btn-sm"
-                onClick={() => {
-                  const next = Math.max(0, games - 50);
-                  setGames(next);
-                  syncMyStatus({ games: next });
-                }}
-              >
-                -50
-              </button>
-            </div>
+              </div>
 
-            <div className="row">
-              <input
-                type="text"
-                placeholder="ひとことメモ（例：ぶどう良好、周囲強め）"
-                value={memo}
-                onChange={(e) => setMemo(e.target.value)}
-                onBlur={() => syncMyStatus()}
-              />
-              <button className="btn-sm" onClick={() => syncMyStatus()}>
-                反映
-              </button>
+              <div className="row space-between">
+                <span className="muted">現在: {games}G</span>
+                <button
+                  className="btn-sm"
+                  style={{ background: '#7f1d1d' }}
+                  onClick={() => {
+                    if (!window.confirm('回転数とボーナス回数を0にリセットしますか？（台移動用）')) return;
+                    setGames(0);
+                    setBig(0);
+                    setReg(0);
+                    syncMyStatus({ games: 0, big: 0, reg: 0 });
+                  }}
+                >
+                  数値リセット
+                </button>
+              </div>
             </div>
+          )}
 
-            {/* 自分の入力パネル内にもベイズ推定グラフを表示 */}
-            {renderBayesBlock(machine, games, big, reg, grape)}
+          {/* 仲間の稼働状態ミニカード（タップで詳細を展開） */}
+          <div className="mini-grid">
+            {members.map((m) => {
+              const spec = getMachineSpec(m.machine);
+              const mIsAT = spec?.type === 'AT';
+              const res = estimateSettings(spec, m.games, m.big, m.reg, 0);
+              const probText = mIsAT
+                ? formatProb(m.games, m.big)
+                : formatProb(m.games, m.big + m.reg);
+              const isSelected = selectedUid === m.uid;
+
+              return (
+                <div
+                  key={m.uid}
+                  className={`mini-card ${m.uid === uid ? 'mine' : ''} ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setSelectedUid(isSelected ? null : m.uid)}
+                >
+                  <div className="row space-between">
+                    <div className="mini-name">
+                      {m.name} {m.unitNo ? `#${m.unitNo}` : ''}
+                    </div>
+                    <span className="muted" style={{ fontSize: '0.7rem' }}>
+                      {isSelected ? '▲' : '▼'}
+                    </span>
+                  </div>
+                  <div className="mini-machine">{m.machine}</div>
+                  <div className="mini-stats">
+                    <span>
+                      {m.games}G <span style={{ color: '#34d399' }}>{probText}</span>
+                    </span>
+                    {res && (
+                      <span style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+                        {res.expectedPayout.toFixed(1)}%
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
-          {/* 仲間一覧ボード */}
-          <div className="muted mb-8">リアルタイム稼働一覧</div>
-          {members.map((m) => {
-            const mSpec = getMachineSpec(m.machine);
-            const mIsAT = mSpec?.type === 'AT';
+          {/* タップしたメンバーの詳細展開パネル */}
+          {selectedMember && (() => {
+            const spec = getMachineSpec(selectedMember.machine);
+            const mIsAT = spec?.type === 'AT';
             return (
-              <div key={m.uid} className={`card ${m.uid === uid ? 'mine' : ''}`}>
+              <div className="card" style={{ borderColor: '#fbbf24' }}>
                 <div className="row space-between mb-8">
                   <strong>
-                    {m.name} {m.uid === uid && <span className="muted">(自分)</span>}
+                    {selectedMember.name}：{selectedMember.machine}{' '}
+                    {selectedMember.unitNo ? `#${selectedMember.unitNo}` : ''}
                   </strong>
-                  <span className="muted">
-                    {m.machine} {m.unitNo ? `#${m.unitNo}` : ''}
-                  </span>
+                  <button className="btn-sm" onClick={() => setSelectedUid(null)}>
+                    閉じる
+                  </button>
                 </div>
 
                 {mIsAT ? (
                   <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
                     <div className="stat-box">
                       <div className="stat-label">通常時G</div>
-                      <div className="stat-val">{m.games}</div>
+                      <div className="stat-val">{selectedMember.games}</div>
                     </div>
                     <div className="stat-box">
-                      <div className="stat-label">{mSpec?.hitLabel || '初当り'}</div>
-                      <div className="stat-val" style={{ color: '#fb7185' }}>{m.big}</div>
+                      <div className="stat-label">{spec?.hitLabel || '初当り'}</div>
+                      <div className="stat-val" style={{ color: '#fb7185' }}>
+                        {selectedMember.big}
+                      </div>
                     </div>
                     <div className="stat-box">
                       <div className="stat-label">初当り確率</div>
                       <div className="stat-val" style={{ color: '#34d399' }}>
-                        {formatProb(m.games, m.big)}
+                        {formatProb(selectedMember.games, selectedMember.big)}
                       </div>
                     </div>
                   </div>
@@ -573,41 +588,97 @@ export default function App() {
                   <div className="stat-grid">
                     <div className="stat-box">
                       <div className="stat-label">総回転</div>
-                      <div className="stat-val">{m.games}</div>
+                      <div className="stat-val">{selectedMember.games}</div>
                     </div>
                     <div className="stat-box">
                       <div className="stat-label">BIG</div>
                       <div className="stat-val" style={{ color: '#fb7185' }}>
-                        {m.big} ({formatProb(m.games, m.big)})
+                        {selectedMember.big} ({formatProb(selectedMember.games, selectedMember.big)})
                       </div>
                     </div>
                     <div className="stat-box">
                       <div className="stat-label">REG</div>
                       <div className="stat-val" style={{ color: '#60a5fa' }}>
-                        {m.reg} ({formatProb(m.games, m.reg)})
+                        {selectedMember.reg} ({formatProb(selectedMember.games, selectedMember.reg)})
                       </div>
                     </div>
                     <div className="stat-box">
                       <div className="stat-label">合算</div>
                       <div className="stat-val" style={{ color: '#34d399' }}>
-                        {formatProb(m.games, m.big + m.reg)}
+                        {formatProb(selectedMember.games, selectedMember.big + selectedMember.reg)}
                       </div>
                     </div>
                   </div>
                 )}
 
-                {!mIsAT && m.grape > 0 && (
-                  <div className="muted" style={{ fontSize: '0.8rem', marginBottom: '4px' }}>
-                    🍇 ぶどう: {m.grape}回 ({formatProb(m.games, m.grape, 2)})
-                  </div>
+                {renderBayesBlock(
+                  selectedMember.machine,
+                  selectedMember.games,
+                  selectedMember.big,
+                  selectedMember.reg
                 )}
-
-                {renderBayesBlock(m.machine, m.games, m.big, m.reg, m.grape)}
-
-                {m.memo && <div className="muted" style={{ marginTop: '8px' }}>💬 {m.memo}</div>}
               </div>
             );
-          })}
+          })()}
+
+          {/* 下段：LINE風ライブチャット */}
+          <div className="chat-box">
+            <div className="chat-header">💬 ライブチャット</div>
+            <div className="chat-list">
+              {messages.length === 0 ? (
+                <div className="muted" style={{ textAlign: 'center', marginTop: '20px' }}>
+                  下のスタンプやコメントで状況を共有しましょう
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  const isMine = msg.uid === uid;
+                  return (
+                    <div key={msg.id} className={`msg-row ${isMine ? 'mine' : 'other'}`}>
+                      {!isMine && <div className="msg-sender">{msg.name}</div>}
+                      <div className="msg-bubble">{msg.text}</div>
+                      <div className="msg-time">{formatTime(msg.createdAt)}</div>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* ワンタップ顔文字・定型リアクション */}
+            <div className="stamp-bar">
+              {QUICK_STAMPS.map((stamp) => (
+                <button
+                  key={stamp}
+                  className="stamp-btn"
+                  onClick={() => handleSendMessage(stamp)}
+                >
+                  {stamp}
+                </button>
+              ))}
+            </div>
+
+            {/* テキスト入力欄 */}
+            <form
+              className="chat-input-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSendMessage();
+              }}
+            >
+              <input
+                type="text"
+                placeholder="コメントを入力..."
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+              />
+              <button
+                type="submit"
+                style={{ background: '#0284c7', whiteSpace: 'nowrap' }}
+              >
+                送信
+              </button>
+            </form>
+          </div>
         </>
       )}
     </div>
