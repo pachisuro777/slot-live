@@ -171,10 +171,16 @@ export default function App() {
   const [roomCreatorUid, setRoomCreatorUid] = useState<string>('');
   const [roomDefaultStore, setRoomDefaultStore] = useState<string>('');
 
-  // 共有メモ・連絡（ピン留め）
+  // 共有メモ・連絡（ピン留め＋更新者・更新時刻）
   const [hallMemo, setHallMemo] = useState<string>('');
+  const [hallMemoUpdatedBy, setHallMemoUpdatedBy] = useState<string>('');
+  const [hallMemoUpdatedAt, setHallMemoUpdatedAt] = useState<Timestamp | null>(null);
   const [hallMemoDraft, setHallMemoDraft] = useState<string>('');
   const [showHallMemoEdit, setShowHallMemoEdit] = useState<boolean>(false);
+
+  // QR共有モーダル
+  const [showQrModal, setShowQrModal] = useState<boolean>(false);
+  const [codeCopied, setCodeCopied] = useState<boolean>(false);
 
   // 端末設定（バイブ・Wake Lock）
   const [vibeEnabled, setVibeEnabled] = useState<boolean>(() => localStorage.getItem('sl_vibe') !== 'off');
@@ -240,6 +246,10 @@ export default function App() {
 
   const currentSpec = getMachineSpec(machine) || MACHINE_SPECS[0];
   const isAT = currentSpec.type === 'AT';
+
+  const inviteUrl = joinedRoom
+    ? `${window.location.origin}${window.location.pathname}?room=${joinedRoom}`
+    : '';
 
   const vibrateTap = () => {
     if (!vibeEnabled) return;
@@ -333,6 +343,8 @@ export default function App() {
       if (typeof data.createdBy === 'string') setRoomCreatorUid(data.createdBy);
       if (typeof data.defaultStore === 'string') setRoomDefaultStore(data.defaultStore);
       if (typeof data.hallMemo === 'string') setHallMemo(data.hallMemo);
+      setHallMemoUpdatedBy(typeof data.hallMemoUpdatedBy === 'string' ? data.hallMemoUpdatedBy : '');
+      setHallMemoUpdatedAt(data.hallMemoUpdatedAt instanceof Timestamp ? data.hallMemoUpdatedAt : null);
     });
     return () => unsubscribe();
   }, [uid, joinedRoom]);
@@ -522,10 +534,20 @@ export default function App() {
   const handleSaveHallMemo = async () => {
     vibrateTap();
     const trimmed = hallMemoDraft.trim();
+    const updater = name.trim() || 'メンバー';
     setHallMemo(trimmed);
+    setHallMemoUpdatedBy(updater);
     setShowHallMemoEdit(false);
     if (!uid || !joinedRoom) return;
-    await setDoc(doc(db, 'rooms', joinedRoom), { hallMemo: trimmed }, { merge: true });
+    await setDoc(
+      doc(db, 'rooms', joinedRoom),
+      {
+        hallMemo: trimmed,
+        hallMemoUpdatedBy: updater,
+        hallMemoUpdatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   };
 
   const syncMyStatus = async (override?: Partial<MemberStatus>) => {
@@ -632,7 +654,13 @@ export default function App() {
     vibrateTap();
     const today = new Date().toLocaleDateString('ja-JP');
     const lines = [`【Slot Live 稼働まとめ】${today} (ルーム: ${joinedRoom} / 事前分布: ${prior})`];
-    if (hallMemo) lines.push(`📌 共有メモ・連絡: ${hallMemo}`);
+    if (hallMemo) {
+      const meta =
+        hallMemoUpdatedBy || hallMemoUpdatedAt
+          ? ` (${[formatTime(hallMemoUpdatedAt), hallMemoUpdatedBy].filter(Boolean).join(' ')})`
+          : '';
+      lines.push(`📌 共有メモ・連絡: ${hallMemo}${meta}`);
+    }
     for (const m of members) {
       const storeTag = m.store ? `[${m.store}] ` : '';
       const unitTag = m.unitNo ? `#${m.unitNo}` : '';
@@ -671,6 +699,8 @@ export default function App() {
       prior: createPrior,
       defaultStore: trimmedStore,
       hallMemo: '',
+      hallMemoUpdatedBy: '',
+      hallMemoUpdatedAt: null,
       createdAt: serverTimestamp(),
       createdBy: uid,
     });
@@ -732,11 +762,19 @@ export default function App() {
   };
 
   const handleCopyInvite = async () => {
+    if (!inviteUrl) return;
     vibrateTap();
-    const url = `${window.location.origin}${window.location.pathname}?room=${joinedRoom}`;
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(inviteUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleCopyRoomCode = async () => {
+    if (!joinedRoom) return;
+    vibrateTap();
+    await navigator.clipboard.writeText(joinedRoom);
+    setCodeCopied(true);
+    setTimeout(() => setCodeCopied(false), 2000);
   };
 
   const handleLeave = () => {
@@ -745,11 +783,14 @@ export default function App() {
     setMessages([]);
     setVacantUnits([]);
     setHallMemo('');
+    setHallMemoUpdatedBy('');
+    setHallMemoUpdatedAt(null);
     setSelectedUid(null);
     setShowMyInput(true);
     setShowBasicEdit(false);
     setShowMyAnalysis(false);
     setShowMemberTable(false);
+    setShowQrModal(false);
     setChatTargetUid('ALL');
     setActiveTab('board');
     window.history.replaceState(null, '', window.location.pathname);
@@ -848,27 +889,54 @@ export default function App() {
 
     return (
       <div className="card" style={{ borderColor: '#38bdf8' }}>
-        <div className="row space-between mb-8">
-          <strong>
-            {isSelf ? '自分の詳細分析' : target.name}
-            {target.store ? ` [${target.store}]` : ''}：{target.machine}{' '}
-            {target.unitNo ? `#${target.unitNo}` : ''}
-            {badge && (
-              <span
-                style={{
-                  marginLeft: '6px',
-                  fontSize: '0.7rem',
-                  padding: '2px 6px',
-                  borderRadius: '4px',
-                  background: target.confirmMin >= 6 ? '#10b981' : '#d97706',
-                  color: '#fff',
-                }}
-              >
-                {badge}
-              </span>
-            )}
-          </strong>
-          <button className="btn-sm" onClick={onClose}>
+        <div
+          className="row space-between mb-8"
+          style={{ alignItems: 'flex-start', gap: '8px' }}
+        >
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                flexWrap: 'wrap',
+                fontWeight: 700,
+                fontSize: '0.88rem',
+              }}
+            >
+              <span>{isSelf ? '自分の詳細分析' : `${target.name} の詳細`}</span>
+              {badge && (
+                <span
+                  style={{
+                    fontSize: '0.68rem',
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    background: target.confirmMin >= 6 ? '#10b981' : '#d97706',
+                    color: '#fff',
+                  }}
+                >
+                  {badge}
+                </span>
+              )}
+            </div>
+            <div
+              className="muted"
+              style={{
+                fontSize: '0.74rem',
+                marginTop: '2px',
+                wordBreak: 'break-word',
+              }}
+            >
+              {target.store ? `[${target.store}] ` : ''}
+              {target.machine}
+              {target.unitNo ? ` #${target.unitNo}` : ''}
+            </div>
+          </div>
+          <button
+            className="btn-sm"
+            style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+            onClick={onClose}
+          >
             閉じる
           </button>
         </div>
@@ -1192,12 +1260,95 @@ export default function App() {
         />
       )}
 
-      <header>
-        <div className="title">Slot Live</div>
-        <div className="row" style={{ gap: '6px' }}>
+      {/* QRコード共有モーダル */}
+      {showQrModal && joinedRoom && (
+        <div className="modal-overlay" onClick={() => setShowQrModal(false)}>
+          <div className="modal-box" style={{ textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+            <div className="row space-between mb-12">
+              <strong style={{ fontSize: '1rem', color: '#38bdf8' }}>📱 ルーム招待・QR共有</strong>
+              <button
+                className="btn-sm"
+                style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                onClick={() => setShowQrModal(false)}
+              >
+                閉じる
+              </button>
+            </div>
+            <div className="muted" style={{ fontSize: '0.76rem', marginBottom: '10px' }}>
+              仲間のスマホカメラで読み取ると、このルームへ直接参加できます
+            </div>
+            <div
+              style={{
+                display: 'inline-block',
+                background: '#ffffff',
+                padding: '12px',
+                borderRadius: '12px',
+                marginBottom: '12px',
+              }}
+            >
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=4&data=${encodeURIComponent(inviteUrl)}`}
+                alt="ルーム招待QRコード"
+                width={220}
+                height={220}
+                style={{ display: 'block' }}
+              />
+            </div>
+            <div
+              style={{
+                background: '#0b1120',
+                border: '1px solid var(--border)',
+                borderRadius: '10px',
+                padding: '10px',
+                marginBottom: '12px',
+              }}
+            >
+              <div className="muted" style={{ fontSize: '0.7rem' }}>招待コード</div>
+              <div style={{ fontSize: '1.4rem', fontWeight: 900, letterSpacing: '0.18em', color: '#34d399', marginTop: '2px' }}>
+                {joinedRoom}
+              </div>
+            </div>
+            <div className="row" style={{ gap: '8px' }}>
+              <button className="btn-primary" style={{ flex: 1 }} onClick={handleCopyInvite}>
+                {copied ? '✅ URLコピー済' : '🔗 招待URLをコピー'}
+              </button>
+              <button className="btn-sm" style={{ minHeight: '44px', whiteSpace: 'nowrap' }} onClick={handleCopyRoomCode}>
+                {codeCopied ? '✅ コピー済' : 'コードコピー'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <header style={{ gap: '6px' }}>
+        <div className="row" style={{ gap: '6px', minWidth: 0 }}>
+          <div className="title" style={{ whiteSpace: 'nowrap' }}>Slot Live</div>
+          {joinedRoom && (
+            <button
+              type="button"
+              title="タップで招待コードをコピー"
+              onClick={handleCopyRoomCode}
+              style={{
+                minHeight: '26px',
+                padding: '2px 8px',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                letterSpacing: '0.08em',
+                borderRadius: '6px',
+                background: 'rgba(56, 189, 248, 0.16)',
+                border: '1px solid rgba(56, 189, 248, 0.5)',
+                color: '#38bdf8',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {codeCopied ? 'コピー済' : joinedRoom}
+            </button>
+          )}
+        </div>
+        <div className="row" style={{ gap: '5px', flexShrink: 0 }}>
           <button
             className="btn-sm"
-            style={{ minWidth: '38px', padding: '6px 10px' }}
+            style={{ minWidth: '34px', padding: '6px 8px' }}
             onClick={() => {
               vibrateTap();
               setShowHelp(true);
@@ -1207,10 +1358,21 @@ export default function App() {
           </button>
           {joinedRoom && (
             <>
-              <button className="btn-copy" onClick={handleCopyInvite}>
-                {copied ? 'コピー済' : '招待URL'}
+              <button
+                className="btn-sm"
+                style={{
+                  padding: '6px 8px',
+                  background: 'linear-gradient(180deg, #0ea5e9, #0284c7)',
+                  whiteSpace: 'nowrap',
+                }}
+                onClick={() => {
+                  vibrateTap();
+                  setShowQrModal(true);
+                }}
+              >
+                QR招待
               </button>
-              <button className="btn-sm" onClick={handleLeave}>
+              <button className="btn-sm" style={{ whiteSpace: 'nowrap' }} onClick={handleLeave}>
                 退出
               </button>
             </>
@@ -1408,7 +1570,7 @@ export default function App() {
                 </button>
               </div>
 
-              {/* 共有メモ・連絡（ピン留めボード） */}
+              {/* 共有メモ・連絡（ピン留めボード＋更新時刻・更新者名） */}
               <div
                 className="island-bar"
                 style={{
@@ -1416,13 +1578,20 @@ export default function App() {
                   background: 'rgba(168, 85, 247, 0.08)',
                 }}
               >
-                <div className="row space-between">
-                  <span style={{ color: '#d8b4fe', fontWeight: 700, fontSize: '0.76rem' }}>
-                    📌 共有メモ・連絡
-                  </span>
+                <div className="row space-between" style={{ gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', minWidth: 0 }}>
+                    <span style={{ color: '#d8b4fe', fontWeight: 700, fontSize: '0.76rem', whiteSpace: 'nowrap' }}>
+                      📌 共有メモ・連絡
+                    </span>
+                    {(hallMemoUpdatedAt || hallMemoUpdatedBy) && hallMemo && (
+                      <span className="muted" style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}>
+                        更新: {formatTime(hallMemoUpdatedAt)} {hallMemoUpdatedBy && `(${hallMemoUpdatedBy})`}
+                      </span>
+                    )}
+                  </div>
                   <button
                     className="btn-sm"
-                    style={{ minHeight: '28px', padding: '2px 8px', fontSize: '0.7rem' }}
+                    style={{ minHeight: '28px', padding: '2px 8px', fontSize: '0.7rem', flexShrink: 0, whiteSpace: 'nowrap' }}
                     onClick={() => {
                       vibrateTap();
                       if (!showHallMemoEdit) setHallMemoDraft(hallMemo);
@@ -1480,7 +1649,7 @@ export default function App() {
                         width: '100%',
                       }}
                     >
-                      現在、他の稼働メンバーはいません（招待URLから参加できます）
+                      現在、他の稼働メンバーはいません（右上の「QR招待」から参加できます）
                     </div>
                   ) : (
                     otherMembers.map((m) => {
@@ -1845,6 +2014,7 @@ export default function App() {
                         padding: '2px 8px',
                         fontSize: '0.7rem',
                         whiteSpace: 'nowrap',
+                        flexShrink: 0,
                         background: showBasicEdit ? '#475569' : '#1e293b',
                       }}
                       onClick={() => {
@@ -2071,6 +2241,7 @@ export default function App() {
                         padding: '2px 8px',
                         fontSize: '0.7rem',
                         whiteSpace: 'nowrap',
+                        flexShrink: 0,
                         background: showMyAnalysis ? '#0284c7' : '#1e293b',
                       }}
                       onClick={() => {
