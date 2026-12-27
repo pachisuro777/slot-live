@@ -1,23 +1,28 @@
 export type MachineType = 'A' | 'AT';
+export type PriorMode = 'strict' | 'event' | 'flat';
 
 export interface MachineSpec {
   id: string;
   name: string;
   type: MachineType;
-  settings: number[]; // 例: [1,2,3,4,5,6] / [1,2,4,5,6] / [2,3,4,5,6]
-  payout: number[];   // 各設定の機械割(%)
-  // Aタイプ用
+  settings: number[];
+  payout: number[];
   bigDenom?: number[];
   regDenom?: number[];
   grapeDenom?: number[];
-  // AT機用
   hitLabel?: string;
   hitDenom?: number[];
 }
 
+export interface BayesOptions {
+  prior?: PriorMode;
+  allowedSettings?: number[]; // 例: [4, 5, 6]（設定4以上濃厚）
+}
+
 export interface BayesResult {
   settings: number[];
-  probs: number[];         // 各設定の事後確率(%)
+  probs: number[];          // 各設定の事後確率(%)
+  lowSettingProb: number;   // 下位2設定の残存確率(%)
   setting4PlusProb: number; // 設定4以上の合算確率(%)
   highSettingProb: number;  // 設定5・6の合算確率(%)
   expectedSetting: number;  // 期待設定
@@ -264,56 +269,89 @@ export function getMachineSpec(nameOrId: string): MachineSpec | undefined {
  * 対数尤度（Log-Sum-Exp）を用いたベイズ推定（Aタイプ・AT機・5/6段階設定対応）
  * ※AT機の場合は big 引数を「初当り回数」として扱う
  */
+export function getPriorDistribution(spec: MachineSpec, mode: PriorMode = 'flat'): number[] {
+  const n = spec.settings.length;
+  if (mode === 'flat') {
+    return Array(n).fill(1 / n);
+  }
+  if (n === 5) {
+    return mode === 'strict'
+      ? [0.50, 0.36, 0.09, 0.035, 0.015]
+      : [0.25, 0.25, 0.22, 0.16, 0.12];
+  }
+  if (spec.type === 'A') {
+    return mode === 'strict'
+      ? [0.48, 0.37, 0.08, 0.05, 0.015, 0.005]
+      : [0.25, 0.25, 0.15, 0.15, 0.12, 0.08];
+  }
+  return mode === 'strict'
+    ? [0.46, 0.36, 0.09, 0.06, 0.02, 0.01]
+    : [0.24, 0.24, 0.14, 0.16, 0.13, 0.09];
+}
+
+/**
+ * 対数尤度（Log-Sum-Exp）を用いたベイズ推定
+ * 事前分布（strict/event/flat）および確定演出フィルタ（allowedSettings）対応
+ */
 export function estimateSettings(
   spec: MachineSpec | undefined,
   games: number,
   big: number,
   reg: number,
-  grape = 0
+  optionsOrUnused?: BayesOptions | number
 ): BayesResult | null {
   if (!spec || games <= 0) return null;
+
+  const options: BayesOptions =
+    typeof optionsOrUnused === 'object' && optionsOrUnused !== null ? optionsOrUnused : {};
+  const priorMode: PriorMode = options.prior ?? 'flat';
+  const priorArr = getPriorDistribution(spec, priorMode);
+  const allowed = options.allowedSettings;
 
   const nStages = spec.settings.length;
   const safeBig = Math.min(Math.max(0, big), games);
   const safeReg = Math.min(Math.max(0, reg), games);
-  const safeGrape = Math.min(Math.max(0, grape), games);
 
-  const logLikelihoods: number[] = [];
+  const logPosteriors: number[] = [];
 
   for (let i = 0; i < nStages; i++) {
-    let ll = 0;
+    const st = spec.settings[i];
+    if (allowed && allowed.length > 0 && !allowed.includes(st)) {
+      logPosteriors.push(-Infinity);
+      continue;
+    }
+
+    const pPrior = priorArr[i] > 0 ? priorArr[i] : 1e-12;
+    let lp = Math.log(pPrior);
 
     if (spec.type === 'A' && spec.bigDenom && spec.regDenom) {
       const pBig = 1 / spec.bigDenom[i];
       const pReg = 1 / spec.regDenom[i];
-      ll +=
+      lp +=
         safeBig * Math.log(pBig) +
         (games - safeBig) * Math.log(1 - pBig) +
         safeReg * Math.log(pReg) +
         (games - safeReg) * Math.log(1 - pReg);
-
-      if (safeGrape > 0 && spec.grapeDenom) {
-        const pGrape = 1 / spec.grapeDenom[i];
-        ll +=
-          safeGrape * Math.log(pGrape) +
-          (games - safeGrape) * Math.log(1 - pGrape);
-      }
     } else if (spec.type === 'AT' && spec.hitDenom) {
       const pHit = 1 / spec.hitDenom[i];
-      ll +=
+      lp +=
         safeBig * Math.log(pHit) +
         (games - safeBig) * Math.log(1 - pHit);
     }
 
-    logLikelihoods.push(ll);
+    logPosteriors.push(lp);
   }
 
-  const maxLL = Math.max(...logLikelihoods);
-  const weights = logLikelihoods.map((ll) => Math.exp(ll - maxLL));
+  const maxLP = Math.max(...logPosteriors);
+  if (!Number.isFinite(maxLP)) return null;
+
+  const weights = logPosteriors.map((lp) => (Number.isFinite(lp) ? Math.exp(lp - maxLP) : 0));
   const sumWeights = weights.reduce((acc, w) => acc + w, 0);
+  if (sumWeights <= 0) return null;
 
   const probs = weights.map((w) => (w / sumWeights) * 100);
 
+  let lowSettingProb = 0;
   let setting4PlusProb = 0;
   let highSettingProb = 0;
   let expectedSetting = 0;
@@ -322,6 +360,7 @@ export function estimateSettings(
   for (let i = 0; i < nStages; i++) {
     const pRatio = probs[i] / 100;
     const st = spec.settings[i];
+    if (i < 2) lowSettingProb += probs[i];
     if (st >= 4) setting4PlusProb += probs[i];
     if (st >= 5) highSettingProb += probs[i];
     expectedSetting += pRatio * st;
@@ -331,6 +370,7 @@ export function estimateSettings(
   return {
     settings: spec.settings,
     probs,
+    lowSettingProb,
     setting4PlusProb,
     highSettingProb,
     expectedSetting,

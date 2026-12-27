@@ -12,7 +12,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db, ensureAuth } from './firebase';
-import { estimateSettings, getMachineSpec, MACHINE_SPECS } from './bayes';
+import { estimateSettings, getMachineSpec, MACHINE_SPECS, PriorMode } from './bayes';
 
 interface MemberStatus {
   uid: string;
@@ -22,6 +22,7 @@ interface MemberStatus {
   games: number;
   big: number;
   reg: number;
+  confirmMin: number; // 0:なし, 2:2以上, 4:4以上, 5:5以上, 6:6確
 }
 
 interface ChatMessage {
@@ -32,9 +33,21 @@ interface ChatMessage {
   createdAt: Timestamp | null;
 }
 
+const PRIOR_LABELS: { mode: PriorMode; label: string }[] = [
+  { mode: 'strict', label: '通常日' },
+  { mode: 'event', label: '特定日' },
+  { mode: 'flat', label: '均等' },
+];
+
+const CONFIRM_STAMPS: { label: string; minSetting: number }[] = [
+  { label: '🥉 2以上確', minSetting: 2 },
+  { label: '🏆 4以上確', minSetting: 4 },
+  { label: '🔥 5以上確', minSetting: 5 },
+  { label: '🌈 6確！', minSetting: 6 },
+];
+
 const QUICK_STAMPS = [
   '🎉 当たり！',
-  '🔥 アツい！',
   '😆 順調',
   '😭 ハマり中…',
   '👀 周囲強め',
@@ -63,9 +76,30 @@ function formatTime(ts: Timestamp | null): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function renderBayesBlock(machineName: string, games: number, big: number, reg: number) {
+function getAllowedSettings(settings: number[], confirmMin: number): number[] | undefined {
+  if (confirmMin <= 0) return undefined;
+  const filtered = settings.filter((s) => s >= confirmMin);
+  return filtered.length > 0 ? filtered : undefined;
+}
+
+function formatConfirmBadge(confirmMin: number): string {
+  if (confirmMin >= 6) return '6確';
+  if (confirmMin >= 2) return `${confirmMin}+確`;
+  return '';
+}
+
+function renderBayesBlock(
+  machineName: string,
+  games: number,
+  big: number,
+  reg: number,
+  prior: PriorMode,
+  confirmMin: number
+) {
   const spec = getMachineSpec(machineName);
-  const res = estimateSettings(spec, games, big, reg, 0);
+  if (!spec) return null;
+  const allowedSettings = getAllowedSettings(spec.settings, confirmMin);
+  const res = estimateSettings(spec, games, big, reg, { prior, allowedSettings });
   if (!res) return null;
 
   return (
@@ -108,8 +142,9 @@ function renderBayesBlock(machineName: string, games: number, big: number, reg: 
                 <div
                   style={{
                     width: '100%',
-                    height: `${Math.min(100, Math.max(4, p))}%`,
-                    background: st >= 5 ? '#10b981' : st >= 4 ? '#f59e0b' : st >= 3 ? '#38bdf8' : '#64748b',
+                    height: `${p <= 0 ? 0 : Math.min(100, Math.max(4, p))}%`,
+                    background:
+                      st >= 5 ? '#10b981' : st >= 4 ? '#f59e0b' : st >= 3 ? '#38bdf8' : '#64748b',
                   }}
                 />
               </div>
@@ -135,19 +170,20 @@ export default function App() {
     return (params.get('room') || '').toUpperCase();
   });
 
+  const [prior, setPrior] = useState<PriorMode>('strict');
   const [name, setName] = useState<string>(() => localStorage.getItem('sl_nickname') || '');
   const [machine, setMachine] = useState<string>(MACHINE_SPECS[0].name);
   const [unitNo, setUnitNo] = useState<string>('');
   const [games, setGames] = useState<number>(0);
   const [big, setBig] = useState<number>(0);
   const [reg, setReg] = useState<number>(0);
+  const [confirmMin, setConfirmMin] = useState<number>(0);
 
   const [members, setMembers] = useState<MemberStatus[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatText, setChatText] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
 
-  // UI開閉状態（デフォルトは閉じてミニカード＋チャットを優先表示）
   const [showMyInput, setShowMyInput] = useState<boolean>(false);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
 
@@ -162,7 +198,20 @@ export default function App() {
       .catch((err) => setAuthError(`認証エラー: ${err.message}`));
   }, []);
 
-  // 2. メンバー稼働状況のリアルタイム購読
+  // 2. ルーム設定（事前分布）のリアルタイム購読
+  useEffect(() => {
+    if (!uid || !joinedRoom) return;
+    const roomRef = doc(db, 'rooms', joinedRoom);
+    const unsubscribe = onSnapshot(roomRef, (snap) => {
+      const data = snap.data();
+      if (data && (data.prior === 'strict' || data.prior === 'event' || data.prior === 'flat')) {
+        setPrior(data.prior);
+      }
+    });
+    return () => unsubscribe();
+  }, [uid, joinedRoom]);
+
+  // 3. メンバー稼働状況のリアルタイム購読
   useEffect(() => {
     if (!uid || !joinedRoom) return;
 
@@ -182,6 +231,7 @@ export default function App() {
             games: Number(data.games) || 0,
             big: Number(data.big) || 0,
             reg: Number(data.reg) || 0,
+            confirmMin: Number(data.confirmMin) || 0,
           });
           if (docSnap.id === uid) {
             setMachine(mName);
@@ -189,9 +239,9 @@ export default function App() {
             setGames(Number(data.games) || 0);
             setBig(Number(data.big) || 0);
             setReg(Number(data.reg) || 0);
+            setConfirmMin(Number(data.confirmMin) || 0);
           }
         });
-        // 自分を先頭に表示
         list.sort((a, b) => (a.uid === uid ? -1 : b.uid === uid ? 1 : 0));
         setMembers(list);
       },
@@ -201,7 +251,7 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // 3. ライブチャットのリアルタイム購読（最新50件）
+  // 4. ライブチャットのリアルタイム購読（最新50件）
   useEffect(() => {
     if (!uid || !joinedRoom) return;
 
@@ -228,10 +278,15 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // 新着メッセージ時に自動で最下部へスクロール
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
+
+  const handleChangePrior = async (nextPrior: PriorMode) => {
+    setPrior(nextPrior);
+    if (!uid || !joinedRoom) return;
+    await setDoc(doc(db, 'rooms', joinedRoom), { prior: nextPrior }, { merge: true });
+  };
 
   const syncMyStatus = async (override?: Partial<MemberStatus>) => {
     if (!uid || !joinedRoom) return;
@@ -244,6 +299,7 @@ export default function App() {
         games: override?.games ?? games,
         big: override?.big ?? big,
         reg: override?.reg ?? reg,
+        confirmMin: override?.confirmMin ?? confirmMin,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -262,12 +318,24 @@ export default function App() {
     });
   };
 
+  // 確定演出スタンプ：チャット送信と同時にベイズ推定フィルタへ反映
+  const handleConfirmStamp = async (label: string, minSetting: number) => {
+    const nextConfirm = Math.max(confirmMin, minSetting);
+    setConfirmMin(nextConfirm);
+    const unitTag = unitNo ? ` (#${unitNo})` : '';
+    await Promise.all([
+      syncMyStatus({ confirmMin: nextConfirm }),
+      handleSendMessage(`${label}${unitTag} 【ベイズ推定へ自動反映】`),
+    ]);
+  };
+
   const handleCreateRoom = async () => {
     if (!uid) return;
     const newCode = generateRoomCode();
     localStorage.setItem('sl_nickname', name.trim() || 'メンバー');
     localStorage.setItem('sl_last_room', newCode);
     await setDoc(doc(db, 'rooms', newCode), {
+      prior: 'strict',
       createdAt: serverTimestamp(),
       createdBy: uid,
     });
@@ -281,6 +349,7 @@ export default function App() {
       games: 0,
       big: 0,
       reg: 0,
+      confirmMin: 0,
       updatedAt: serverTimestamp(),
     });
   };
@@ -380,10 +449,28 @@ export default function App() {
       ) : (
         /* ライブ稼働ボード ＋ チャット */
         <>
-          <div className="row space-between mb-8">
-            <span className="muted">
-              ルーム: <strong>{joinedRoom}</strong>（{members.length}人）
-            </span>
+          {/* ルーム情報 ＋ 事前分布切替 ＋ 入力パネル開閉 */}
+          <div className="row space-between mb-8" style={{ flexWrap: 'wrap', gap: '6px' }}>
+            <div className="row" style={{ gap: '4px' }}>
+              <span className="muted" style={{ marginRight: '4px' }}>
+                <strong>{joinedRoom}</strong> ({members.length}人)
+              </span>
+              {PRIOR_LABELS.map((p) => (
+                <button
+                  key={p.mode}
+                  className="btn-sm"
+                  style={{
+                    padding: '4px 8px',
+                    fontSize: '0.72rem',
+                    background: prior === p.mode ? '#0284c7' : '#1e293b',
+                    border: '1px solid var(--border)',
+                  }}
+                  onClick={() => handleChangePrior(p.mode)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
             <button
               className="btn-sm"
               style={{ background: showMyInput ? '#475569' : '#0284c7' }}
@@ -404,7 +491,8 @@ export default function App() {
                     onChange={(e) => {
                       const nextMachine = e.target.value;
                       setMachine(nextMachine);
-                      syncMyStatus({ machine: nextMachine });
+                      setConfirmMin(0);
+                      syncMyStatus({ machine: nextMachine, confirmMin: 0 });
                     }}
                   >
                     {MACHINE_SPECS.map((spec) => (
@@ -489,17 +577,36 @@ export default function App() {
                 </button>
               </div>
 
+              {/* 確定演出フィルタ手動設定（誤タップ解除用） */}
               <div className="row space-between">
-                <span className="muted">現在: {games}G</span>
+                <div className="row" style={{ flex: 1 }}>
+                  <span className="muted" style={{ whiteSpace: 'nowrap' }}>確定:</span>
+                  <select
+                    value={confirmMin}
+                    style={{ padding: '4px 8px', fontSize: '0.8rem', width: 'auto' }}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setConfirmMin(val);
+                      syncMyStatus({ confirmMin: val });
+                    }}
+                  >
+                    <option value={0}>なし</option>
+                    <option value={2}>設定2以上</option>
+                    <option value={4}>設定4以上</option>
+                    <option value={5}>設定5以上</option>
+                    <option value={6}>設定6濃厚</option>
+                  </select>
+                </div>
                 <button
                   className="btn-sm"
                   style={{ background: '#7f1d1d' }}
                   onClick={() => {
-                    if (!window.confirm('回転数とボーナス回数を0にリセットしますか？（台移動用）')) return;
+                    if (!window.confirm('回転数・当たり・確定演出をリセットしますか？（台移動用）')) return;
                     setGames(0);
                     setBig(0);
                     setReg(0);
-                    syncMyStatus({ games: 0, big: 0, reg: 0 });
+                    setConfirmMin(0);
+                    syncMyStatus({ games: 0, big: 0, reg: 0, confirmMin: 0 });
                   }}
                 >
                   数値リセット
@@ -508,16 +615,21 @@ export default function App() {
             </div>
           )}
 
-          {/* 仲間の稼働状態ミニカード（タップで詳細を展開） */}
+          {/* 仲間の稼働状態ミニカード */}
           <div className="mini-grid">
             {members.map((m) => {
               const spec = getMachineSpec(m.machine);
               const mIsAT = spec?.type === 'AT';
-              const res = estimateSettings(spec, m.games, m.big, m.reg, 0);
+              const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
+              const res = estimateSettings(spec, m.games, m.big, m.reg, {
+                prior,
+                allowedSettings: allowed,
+              });
               const probText = mIsAT
                 ? formatProb(m.games, m.big)
                 : formatProb(m.games, m.big + m.reg);
               const isSelected = selectedUid === m.uid;
+              const badge = formatConfirmBadge(m.confirmMin);
 
               return (
                 <div
@@ -529,9 +641,25 @@ export default function App() {
                     <div className="mini-name">
                       {m.name} {m.unitNo ? `#${m.unitNo}` : ''}
                     </div>
-                    <span className="muted" style={{ fontSize: '0.7rem' }}>
-                      {isSelected ? '▲' : '▼'}
-                    </span>
+                    {badge ? (
+                      <span
+                        style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 700,
+                          padding: '1px 5px',
+                          borderRadius: '4px',
+                          background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
+                          color: '#fff',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {badge}
+                      </span>
+                    ) : (
+                      <span className="muted" style={{ fontSize: '0.7rem' }}>
+                        {isSelected ? '▲' : '▼'}
+                      </span>
+                    )}
                   </div>
                   <div className="mini-machine">{m.machine}</div>
                   <div className="mini-stats">
@@ -553,12 +681,27 @@ export default function App() {
           {selectedMember && (() => {
             const spec = getMachineSpec(selectedMember.machine);
             const mIsAT = spec?.type === 'AT';
+            const badge = formatConfirmBadge(selectedMember.confirmMin);
             return (
               <div className="card" style={{ borderColor: '#fbbf24' }}>
                 <div className="row space-between mb-8">
                   <strong>
                     {selectedMember.name}：{selectedMember.machine}{' '}
                     {selectedMember.unitNo ? `#${selectedMember.unitNo}` : ''}
+                    {badge && (
+                      <span
+                        style={{
+                          marginLeft: '6px',
+                          fontSize: '0.7rem',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                          background: selectedMember.confirmMin >= 6 ? '#10b981' : '#d97706',
+                          color: '#fff',
+                        }}
+                      >
+                        {badge}
+                      </span>
+                    )}
                   </strong>
                   <button className="btn-sm" onClick={() => setSelectedUid(null)}>
                     閉じる
@@ -615,7 +758,9 @@ export default function App() {
                   selectedMember.machine,
                   selectedMember.games,
                   selectedMember.big,
-                  selectedMember.reg
+                  selectedMember.reg,
+                  prior,
+                  selectedMember.confirmMin
                 )}
               </div>
             );
@@ -644,8 +789,18 @@ export default function App() {
               <div ref={chatEndRef} />
             </div>
 
-            {/* ワンタップ顔文字・定型リアクション */}
+            {/* ワンタップスタンプ（確定連動スタンプ＋通常リアクション） */}
             <div className="stamp-bar">
+              {CONFIRM_STAMPS.map((cs) => (
+                <button
+                  key={cs.label}
+                  className="stamp-btn"
+                  style={{ borderColor: '#f59e0b', color: '#fde68a' }}
+                  onClick={() => handleConfirmStamp(cs.label, cs.minSetting)}
+                >
+                  {cs.label}
+                </button>
+              ))}
               {QUICK_STAMPS.map((stamp) => (
                 <button
                   key={stamp}
