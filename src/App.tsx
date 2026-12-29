@@ -33,7 +33,8 @@ import {
 import HelpModal from './components/HelpModal';
 import MachineInfoModal from './components/MachineInfoModal';
 import MachinePickerModal from './components/MachinePickerModal';
-import VacantBoard, { type VacantUnit } from './components/VacantBoard';
+import PersonalMemoModal from './components/PersonalMemoModal';
+import SupportTab from './components/SupportTab';
 
 type PlayStatus = 'playing' | 'break' | 'done';
 
@@ -88,6 +89,22 @@ interface ActiveCall {
   responses?: Record<string, CallResponse>;
 }
 
+interface VacantCardData {
+  store?: string;
+  machine: string;
+  unitNo: string;
+  games: number;
+  big: number;
+  reg: number;
+  isAT: boolean;
+  hitLabel?: string;
+  probText: string;
+  expectedPayout: number | null;
+  setting4PlusProb: number | null;
+  memo?: string;
+  claimedBy?: string | null;
+}
+
 interface ChatMessage {
   id: string;
   uid: string;
@@ -98,6 +115,7 @@ interface ChatMessage {
   isConfirm?: boolean;
   imageData?: string;
   battleCard?: BattleCardData;
+  vacantCard?: VacantCardData;
   reactions?: Record<string, Record<string, boolean>>;
   createdAt: Timestamp | null;
 }
@@ -286,7 +304,7 @@ export default function App() {
   // 機種早見帳マスター＆最近選んだ機種
   const [guideMachines, setGuideMachines] = useState<GuideMachine[]>(() => buildFallbackGuideMachines());
   const [recentMachineNames, setRecentMachineNames] = useState<string[]>(() => loadRecentMachineNames());
-  const [pickerTarget, setPickerTarget] = useState<'main' | 'browse' | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<'main' | 'browse' | 'vacant' | null>(null);
   const [inspectMachine, setInspectMachine] = useState<GuideMachine | null>(null);
   const [pendingMachine, setPendingMachine] = useState<GuideMachine | null>(null);
 
@@ -305,6 +323,23 @@ export default function App() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const lastCallIdRef = useRef<string>('');
 
+  // 個人スロメモ＆本日の総投資（ローカル専用・実戦サポと共通連動）
+  const [showPersonalMemo, setShowPersonalMemo] = useState<boolean>(false);
+  const [totalInvestYen, setTotalInvestYen] = useState<number>(() => {
+    const raw = Number(localStorage.getItem('sl_total_invest_yen'));
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  });
+
+  // 空き台登録モーダル（案A：チャットへ空き台カード投稿）
+  const [showVacantModal, setShowVacantModal] = useState<boolean>(false);
+  const [vacStore, setVacStore] = useState<string>('');
+  const [vacMachine, setVacMachine] = useState<string>(MACHINE_SPECS[0].name);
+  const [vacUnitNo, setVacUnitNo] = useState<string>('');
+  const [vacGames, setVacGames] = useState<string>('');
+  const [vacBig, setVacBig] = useState<string>('');
+  const [vacReg, setVacReg] = useState<string>('');
+  const [vacMemo, setVacMemo] = useState<string>('');
+
   // QR共有・拡大画像モーダル
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -319,7 +354,7 @@ export default function App() {
   const wakeLockSupported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
 
   // 3タブ構成（稼働 / 空き台 / チャット）
-  const [activeTab, setActiveTab] = useState<'board' | 'vacant' | 'chat'>('board');
+  const [activeTab, setActiveTab] = useState<'board' | 'support' | 'chat'>('board');
   const [prior, setPrior] = useState<PriorMode>('strict');
   const [createPrior, setCreatePrior] = useState<PriorMode>('strict');
   const [simGames, setSimGames] = useState<number>(2000);
@@ -352,10 +387,8 @@ export default function App() {
 
   // メンバー・空き台・チャット
   const [members, setMembers] = useState<MemberStatus[]>([]);
-  const [vacantUnits, setVacantUnits] = useState<VacantUnit[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [readMsgCount, setReadMsgCount] = useState<number>(0);
-  const [seenVacantCount, setSeenVacantCount] = useState<number>(0);
   const [chatText, setChatText] = useState<string>('');
   const [chatTargetUid, setChatTargetUid] = useState<string>('ALL');
   const [copied, setCopied] = useState<boolean>(false);
@@ -371,7 +404,6 @@ export default function App() {
   const libraryInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const msgInitRef = useRef<boolean>(false);
-  const vacantInitRef = useRef<boolean>(false);
 
   const inviteUrl = joinedRoom
     ? `${window.location.origin}${window.location.pathname}?room=${joinedRoom}`
@@ -575,50 +607,6 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
-  // 空き台候補ボードの購読
-  useEffect(() => {
-    if (!uid || !joinedRoom) return;
-    vacantInitRef.current = false;
-    const q = query(
-      collection(db, 'rooms', joinedRoom, 'vacantUnits'),
-      orderBy('createdAt', 'desc'),
-      limit(30)
-    );
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list: VacantUnit[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data();
-        list.push({
-          id: docSnap.id,
-          store: d.store || '',
-          machine: d.machine || '',
-          unitNo: d.unitNo || '',
-          games: Number(d.games) || 0,
-          big: Number(d.big) || 0,
-          reg: Number(d.reg) || 0,
-          memo: d.memo || '',
-          addedBy: d.addedBy || 'メンバー',
-          claimedBy: d.claimedBy || null,
-          createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
-        });
-      });
-
-      if (vacantInitRef.current) {
-        snapshot.docChanges().forEach((chg) => {
-          if (chg.type === 'added') {
-            const d = chg.doc.data();
-            triggerToast(`🎯 空き台追加：${d.machine} #${d.unitNo}（${d.addedBy || 'メンバー'}）`);
-          }
-        });
-      } else {
-        vacantInitRef.current = true;
-        setSeenVacantCount(list.filter((u) => !u.claimedBy).length);
-      }
-      setVacantUnits(list);
-    });
-    return () => unsubscribe();
-  }, [uid, joinedRoom]);
-
   // チャットの購読（写真・戦況カード対応、最新40件）
   useEffect(() => {
     if (!uid || !joinedRoom) return;
@@ -642,6 +630,7 @@ export default function App() {
           isConfirm: Boolean(d.isConfirm),
           imageData: typeof d.imageData === 'string' ? d.imageData : undefined,
           battleCard: d.battleCard ? (d.battleCard as BattleCardData) : undefined,
+          vacantCard: d.vacantCard ? (d.vacantCard as VacantCardData) : undefined,
           reactions: d.reactions && typeof d.reactions === 'object' ? (d.reactions as Record<string, Record<string, boolean>>) : undefined,
           createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
         });
@@ -656,6 +645,8 @@ export default function App() {
               triggerToast(`🔒 ${d.name || 'メンバー'} から個別メッセージ`);
             } else if (d.isConfirm) {
               triggerToast(`🏆 確定報告（${d.name || 'メンバー'}）：${d.text}`);
+            } else if (d.vacantCard) {
+              triggerToast(`🎯 空き台情報：${d.vacantCard.machine} #${d.vacantCard.unitNo}（${d.name || 'メンバー'}）`);
             } else if (d.battleCard) {
               triggerToast(`📊 ${d.name || 'メンバー'} が戦況カードを共有しました`);
             } else if (d.imageData) {
@@ -674,19 +665,14 @@ export default function App() {
   const visibleMessages = messages.filter(
     (msg) => !msg.toUid || msg.toUid === uid || msg.uid === uid
   );
-  const openVacantCount = vacantUnits.filter((u) => !u.claimedBy).length;
-
   useEffect(() => {
     if (activeTab === 'chat') {
       setReadMsgCount(visibleMessages.length);
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    } else if (activeTab === 'vacant') {
-      setSeenVacantCount(openVacantCount);
     }
-  }, [activeTab, visibleMessages.length, openVacantCount]);
+  }, [activeTab, visibleMessages.length]);
 
   const unreadMsgCount = activeTab === 'chat' ? 0 : Math.max(0, visibleMessages.length - readMsgCount);
-  const newVacantBadge = activeTab === 'vacant' ? 0 : Math.max(0, openVacantCount - seenVacantCount);
 
   const handleToggleVibe = () => {
     const next = !vibeEnabled;
@@ -778,10 +764,10 @@ export default function App() {
     textToSend?: string,
     forceAll = false,
     isConfirm = false,
-    extra?: { imageData?: string; battleCard?: BattleCardData }
+    extra?: { imageData?: string; battleCard?: BattleCardData; vacantCard?: VacantCardData }
   ) => {
     const body = (textToSend ?? chatText).trim();
-    if (!uid || !joinedRoom || (!body && !extra?.imageData && !extra?.battleCard)) return;
+    if (!uid || !joinedRoom || (!body && !extra?.imageData && !extra?.battleCard && !extra?.vacantCard)) return;
     vibrateTap();
     if (!textToSend) setChatText('');
     setShowStamps(false);
@@ -799,6 +785,7 @@ export default function App() {
       isConfirm,
       ...(extra?.imageData ? { imageData: extra.imageData } : {}),
       ...(extra?.battleCard ? { battleCard: extra.battleCard } : {}),
+      ...(extra?.vacantCard ? { vacantCard: extra.vacantCard } : {}),
       ...(targetMember ? { toUid: targetMember.uid, toName: targetMember.name } : {}),
       createdAt: serverTimestamp(),
     });
@@ -872,6 +859,10 @@ export default function App() {
       setMachine(gm.name);
       setConfirmMin(0);
       syncMyStatus({ machine: gm.name, confirmMin: 0 });
+    } else if (pickerTarget === 'vacant') {
+      setRecentMachineNames(rememberRecentMachine(gm.name));
+      setVacMachine(gm.name);
+      setPickerTarget(null);
     } else if (pickerTarget === 'browse') {
       setRecentMachineNames(rememberRecentMachine(gm.name));
       setInspectMachine(gm);
@@ -910,6 +901,85 @@ export default function App() {
     } else {
       await syncMyStatus({ machine: nextName });
       triggerToast(`🎰 データを残して「${nextName}」へ変更しました`);
+    }
+  };
+
+  const handleChangeTotalInvest = (nextYen: number) => {
+    const clamped = Math.max(0, Math.floor(nextYen));
+    setTotalInvestYen(clamped);
+    try {
+      localStorage.setItem('sl_total_invest_yen', String(clamped));
+    } catch {
+      // ignore
+    }
+  };
+
+  // 空き台をチャットへカード投稿（案A）
+  const handlePostVacantCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const uNo = vacUnitNo.trim();
+    if (!uNo) {
+      triggerToast('台番を入力してください');
+      return;
+    }
+    vibrateTap();
+    try {
+      const vSpec = findSpecForMachine(vacMachine);
+      const vGuide = findGuideByName(vacMachine);
+      const vIsAT = vSpec
+        ? vSpec.type === 'AT'
+        : vGuide
+          ? vGuide.category === 'smart_at' || vGuide.category === 'medal_at'
+          : false;
+      const g = Math.max(0, Math.floor(Number(vacGames) || 0));
+      const b = Math.max(0, Math.floor(Number(vacBig) || 0));
+      const r = vIsAT ? 0 : Math.max(0, Math.floor(Number(vacReg) || 0));
+      const res = vSpec && g > 0 ? estimateSettings(vSpec, g, b, r, { prior }) : null;
+      const probText = vIsAT ? formatProb(g, b) : formatProb(g, b + r);
+      const trimmedStore = (vacStore.trim() || store.trim() || roomDefaultStore.trim());
+      const trimmedMemo = vacMemo.trim();
+      const hitLbl = vSpec?.hitLabel;
+
+      const vCard: VacantCardData = {
+        machine: vacMachine,
+        unitNo: uNo,
+        games: g,
+        big: b,
+        reg: r,
+        isAT: vIsAT,
+        probText,
+        expectedPayout: res ? res.expectedPayout : null,
+        setting4PlusProb: res ? res.setting4PlusProb : null,
+        claimedBy: null,
+        ...(trimmedStore ? { store: trimmedStore } : {}),
+        ...(hitLbl ? { hitLabel: hitLbl } : {}),
+        ...(trimmedMemo ? { memo: trimmedMemo } : {}),
+      };
+      await handleSendMessage('', true, false, { vacantCard: vCard });
+      setVacUnitNo('');
+      setVacGames('');
+      setVacBig('');
+      setVacReg('');
+      setVacMemo('');
+      setShowVacantModal(false);
+      setActiveTab('chat');
+      triggerToast('🎯 空き台カードをチャットへ共有しました');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '送信に失敗しました';
+      triggerToast(`⚠️ 登録エラー: ${msg}`);
+    }
+  };
+
+  const handleToggleVacantClaim = async (msg: ChatMessage) => {
+    if (!uid || !joinedRoom || !msg.vacantCard) return;
+    vibrateTap();
+    const nextClaimed = msg.vacantCard.claimedBy ? null : name.trim() || 'メンバー';
+    try {
+      await updateDoc(doc(db, 'rooms', joinedRoom, 'messages', msg.id), {
+        'vacantCard.claimedBy': nextClaimed,
+      });
+    } catch {
+      // ignore
     }
   };
 
@@ -986,6 +1056,8 @@ export default function App() {
       ...(trimmedNote ? { note: trimmedNote } : {}),
     };
     setShowCallModal(false);
+    setShowPersonalMemo(false);
+    setShowVacantModal(false);
     setCallNoteDraft('');
     await setDoc(doc(db, 'rooms', joinedRoom), { activeCall: newCall }, { merge: true });
     triggerToast(`📢 現場コールを発信しました`);
@@ -1207,7 +1279,6 @@ export default function App() {
     setJoinedRoom('');
     setMembers([]);
     setMessages([]);
-    setVacantUnits([]);
     setHallMemo('');
     setHallMemoUpdatedBy('');
     setHallMemoUpdatedAt(null);
@@ -1733,7 +1804,7 @@ export default function App() {
         <MachinePickerModal
           machines={guideMachines}
           recentNames={recentMachineNames}
-          currentName={machine}
+          currentName={pickerTarget === 'vacant' ? vacMachine : machine}
           onSelect={handlePickMachine}
           onInspect={(gm) => {
             vibrateTap();
@@ -1813,6 +1884,140 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* 個人スロメモモーダル（ローカル保存・非共有） */}
+      {showPersonalMemo && (
+        <PersonalMemoModal
+          totalInvestYen={totalInvestYen}
+          onChangeTotalInvest={handleChangeTotalInvest}
+          onVibrate={vibrateTap}
+          onClose={() => setShowPersonalMemo(false)}
+        />
+      )}
+
+      {/* 空き台登録モーダル（案A：チャットへ空き台カード投稿） */}
+      {showVacantModal && joinedRoom && (() => {
+        const vSpec = findSpecForMachine(vacMachine);
+        const vGuide = findGuideByName(vacMachine);
+        const vIsAT = vSpec
+          ? vSpec.type === 'AT'
+          : vGuide
+            ? vGuide.category === 'smart_at' || vGuide.category === 'medal_at'
+            : false;
+        return (
+          <div className="modal-overlay" onClick={() => setShowVacantModal(false)}>
+            <form className="modal-box" onClick={(e) => e.stopPropagation()} onSubmit={handlePostVacantCard}>
+              <div className="row space-between mb-12">
+                <strong style={{ fontSize: '0.96rem', color: '#34d399' }}>🎯 空き台をチャットへ共有</strong>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                  onClick={() => setShowVacantModal(false)}
+                >
+                  閉じる
+                </button>
+              </div>
+
+              <div className="row mb-8">
+                <div style={{ flex: 1 }}>
+                  <label className="label">店舗名（任意）</label>
+                  <input
+                    type="text"
+                    placeholder="例：新開地店"
+                    value={vacStore}
+                    onChange={(e) => setVacStore(e.target.value)}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label className="label">台番（必須）</label>
+                  <input
+                    type="text"
+                    placeholder="例：824"
+                    value={vacUnitNo}
+                    onChange={(e) => setVacUnitNo(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="mb-8">
+                <label className="label">機種名</label>
+                <button
+                  type="button"
+                  style={{
+                    width: '100%',
+                    minHeight: '42px',
+                    justifyContent: 'space-between',
+                    textAlign: 'left',
+                  }}
+                  onClick={() => {
+                    vibrateTap();
+                    setPickerTarget('vacant');
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {vacMachine}
+                  </span>
+                  <span style={{ fontSize: '0.72rem', color: '#38bdf8', flexShrink: 0 }}>機種選択 ▼</span>
+                </button>
+              </div>
+
+              <div className="row mb-8" style={{ gap: '6px' }}>
+                <div style={{ flex: 1 }}>
+                  <label className="label">{vIsAT ? '通常G' : '総回転数'}</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    placeholder="2500"
+                    value={vacGames}
+                    onChange={(e) => setVacGames(e.target.value.replace(/[^0-9]/g, ''))}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label className="label">{vIsAT ? vSpec?.hitLabel || '初当り' : 'BIG'}</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    placeholder="10"
+                    value={vacBig}
+                    onChange={(e) => setVacBig(e.target.value.replace(/[^0-9]/g, ''))}
+                  />
+                </div>
+                {!vIsAT && (
+                  <div style={{ flex: 1 }}>
+                    <label className="label">REG</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      placeholder="9"
+                      value={vacReg}
+                      onChange={(e) => setVacReg(e.target.value.replace(/[^0-9]/g, ''))}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="mb-12">
+                <label className="label">ひとことメモ（任意）</label>
+                <input
+                  type="text"
+                  placeholder="例：REG先行、角2、空き立て"
+                  value={vacMemo}
+                  onChange={(e) => setVacMemo(e.target.value)}
+                />
+              </div>
+
+              <button type="submit" className="btn-primary">
+                🎯 空き台カードをチャットへ投稿
+              </button>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* 写真拡大ライトボックス */}
       {lightboxImage && (
@@ -2256,7 +2461,7 @@ export default function App() {
             );
           })()}
 
-          {/* 上部固定3タブ（稼働 / 空き台 / チャット） */}
+          {/* 上部固定3タブ（稼働 / 実戦サポ / チャット） */}
           <div className="tab-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
             <button
               className={`tab-btn ${activeTab === 'board' ? 'active' : ''}`}
@@ -2269,15 +2474,14 @@ export default function App() {
               📊 稼働 ({members.length})
             </button>
             <button
-              className={`tab-btn ${activeTab === 'vacant' ? 'active' : ''}`}
+              className={`tab-btn ${activeTab === 'support' ? 'active' : ''}`}
               style={{ fontSize: '0.82rem', padding: '6px 4px' }}
               onClick={() => {
                 vibrateTap();
-                setActiveTab('vacant');
+                setActiveTab('support');
               }}
             >
-              🎯 空き台
-              {newVacantBadge > 0 && <span className="unread-dot">{newVacantBadge}</span>}
+              🛠 実戦サポ
             </button>
             <button
               className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
@@ -3030,7 +3234,7 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* 各機能ランチャーバー */}
+                {/* 各機能ランチャーバー（2×2） */}
                 <div
                   style={{
                     display: 'grid',
@@ -3066,6 +3270,36 @@ export default function App() {
                   >
                     💬 戦況をチャットへ共有
                   </button>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{
+                      minHeight: '38px',
+                      background: '#1e293b',
+                    }}
+                    onClick={() => {
+                      vibrateTap();
+                      setShowPersonalMemo(true);
+                    }}
+                  >
+                    📝 個人スロメモ
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{
+                      minHeight: '38px',
+                      background: '#1e293b',
+                      borderColor: 'rgba(16, 185, 129, 0.5)',
+                    }}
+                    onClick={() => {
+                      vibrateTap();
+                      setVacStore(store || roomDefaultStore);
+                      setShowVacantModal(true);
+                    }}
+                  >
+                    🎯 空き台登録
+                  </button>
                 </div>
               </div>
 
@@ -3083,13 +3317,14 @@ export default function App() {
                 </button>
               )}
             </>
-          ) : activeTab === 'vacant' ? (
-            <VacantBoard
-              roomId={joinedRoom}
-              userName={name}
-              defaultStore={store || roomDefaultStore}
-              prior={prior}
-              units={vacantUnits}
+          ) : activeTab === 'support' ? (
+            <SupportTab
+              totalInvestYen={totalInvestYen}
+              onChangeTotalInvest={handleChangeTotalInvest}
+              currentGames={liveG}
+              playStatus={status}
+              breakStart={breakStart}
+              breakMins={breakMins}
               onVibrate={vibrateTap}
             />
           ) : (
@@ -3111,7 +3346,12 @@ export default function App() {
                     const isMine = msg.uid === uid;
                     const isPrivate = Boolean(msg.toUid);
                     const card = msg.battleCard;
-                    const cardGuide = card ? findGuideByName(card.machine) : undefined;
+                    const vCard = msg.vacantCard;
+                    const cardGuide = card
+                      ? findGuideByName(card.machine)
+                      : vCard
+                        ? findGuideByName(vCard.machine)
+                        : undefined;
 
                     return (
                       <div key={msg.id} className={`msg-row ${isMine ? 'mine' : 'other'}`}>
@@ -3129,7 +3369,133 @@ export default function App() {
                           </div>
                         )}
 
-                        {card ? (
+                        {vCard ? (
+                          <div
+                            style={{
+                              maxWidth: '90%',
+                              background: '#0f172a',
+                              border: vCard.claimedBy
+                                ? '1px solid #475569'
+                                : '1px solid rgba(16, 185, 129, 0.75)',
+                              borderRadius: '12px',
+                              padding: '10px 12px',
+                              textAlign: 'left',
+                              opacity: vCard.claimedBy ? 0.72 : 1,
+                            }}
+                          >
+                            <div className="row space-between" style={{ gap: '6px', marginBottom: '4px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                                <span
+                                  style={{
+                                    fontSize: '0.66rem',
+                                    fontWeight: 800,
+                                    padding: '1px 6px',
+                                    borderRadius: '4px',
+                                    background: vCard.claimedBy ? '#334155' : 'rgba(16,185,129,0.2)',
+                                    color: vCard.claimedBy ? '#cbd5e1' : '#34d399',
+                                  }}
+                                >
+                                  {vCard.claimedBy ? `✅ 確保済 (${vCard.claimedBy})` : '🎯 空き台情報'}
+                                </span>
+                                {vCard.store && <span className="store-badge">{vCard.store}</span>}
+                                <strong style={{ fontSize: '0.88rem', color: '#f8fafc' }}>#{vCard.unitNo}</strong>
+                              </div>
+                              {cardGuide && (
+                                <button
+                                  type="button"
+                                  className="btn-sm"
+                                  style={{ minHeight: '22px', padding: '1px 5px', fontSize: '0.68rem', flexShrink: 0 }}
+                                  onClick={() => {
+                                    vibrateTap();
+                                    setInspectMachine(cardGuide);
+                                  }}
+                                >
+                                  📖
+                                </button>
+                              )}
+                            </div>
+
+                            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '6px' }}>
+                              {vCard.machine}
+                            </div>
+
+                            <div
+                              style={{
+                                fontSize: '1.08rem',
+                                fontWeight: 800,
+                                fontVariantNumeric: 'tabular-nums',
+                                color: '#f8fafc',
+                                marginBottom: '6px',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'baseline',
+                                gap: '8px',
+                              }}
+                            >
+                              <span>{vCard.games}G</span>
+                              {vCard.isAT ? (
+                                <span style={{ color: '#fb7185' }}>
+                                  {vCard.hitLabel || '初当り'} {vCard.big}
+                                </span>
+                              ) : (
+                                <span>
+                                  <span style={{ color: '#fb7185' }}>B{vCard.big}</span>{' '}
+                                  <span style={{ color: '#60a5fa' }}>R{vCard.reg}</span>
+                                </span>
+                              )}
+                              <span style={{ color: '#34d399' }}>{vCard.probText}</span>
+                            </div>
+
+                            {vCard.expectedPayout !== null && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  gap: '10px',
+                                  fontSize: '0.72rem',
+                                  color: '#cbd5e1',
+                                  background: '#0b1120',
+                                  padding: '5px 8px',
+                                  borderRadius: '6px',
+                                  marginBottom: '6px',
+                                }}
+                              >
+                                <span>
+                                  期待割:{' '}
+                                  <strong style={{ color: vCard.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+                                    {vCard.expectedPayout.toFixed(1)}%
+                                  </strong>
+                                </span>
+                                <span>
+                                  4以上:{' '}
+                                  <strong style={{ color: '#fbbf24' }}>
+                                    {vCard.setting4PlusProb !== null ? `${vCard.setting4PlusProb.toFixed(0)}%` : '---'}
+                                  </strong>
+                                </span>
+                              </div>
+                            )}
+
+                            {vCard.memo && (
+                              <div style={{ fontSize: '0.74rem', color: '#e2e8f0', marginBottom: '8px' }}>
+                                📝 {vCard.memo}
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              style={{
+                                width: '100%',
+                                minHeight: '34px',
+                                background: vCard.claimedBy
+                                  ? '#334155'
+                                  : 'linear-gradient(180deg, #10b981, #059669)',
+                              }}
+                              onClick={() => handleToggleVacantClaim(msg)}
+                            >
+                              {vCard.claimedBy ? '空きに戻す' : '✅ 確保済にする'}
+                            </button>
+                          </div>
+                        ) : card ? (
                           <div
                             style={{
                               maxWidth: '88%',
