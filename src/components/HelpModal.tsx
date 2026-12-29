@@ -62,6 +62,13 @@ const GUIDE_SECTIONS = [
 
 const VERSION_HISTORY = [
   {
+    ver: 'v2.3.2',
+    date: '2026-12-29',
+    items: [
+      '稼働タブの人数表記と一致するよう、自分のカードをLIVEバー左端・全員一覧の最上段に表示（「自分」バッジと緑枠で他メンバーと区別）',
+    ],
+  },
+  {
     ver: 'v2.3.1',
     date: '2026-12-29',
     items: [

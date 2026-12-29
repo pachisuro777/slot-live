@@ -1382,7 +1382,8 @@ export default function App() {
   };
 
   const otherMembers = members.filter((m) => m.uid !== uid);
-  const selectedMember = otherMembers.find((m) => m.uid === selectedUid) || null;
+  const allMembersOrdered: MemberStatus[] = [myStatusObj, ...otherMembers];
+  const selectedMember = allMembersOrdered.find((m) => m.uid === selectedUid) || null;
   const isRoomCreator = Boolean(uid && roomCreatorUid && uid === roomCreatorUid);
 
   // 詳細 ＋ クオンツ分析ダッシュボードの共通レンダラー（以前の参加者詳細カード）
@@ -2577,98 +2578,106 @@ export default function App() {
                     WebkitOverflowScrolling: 'touch',
                   }}
                 >
-                  {otherMembers.length === 0 ? (
-                    <div
-                      className="muted"
-                      style={{
-                        fontSize: '0.74rem',
-                        padding: '8px 10px',
-                        background: '#0f172a',
-                        borderRadius: '8px',
-                        border: '1px solid var(--border)',
-                        width: '100%',
-                      }}
-                    >
-                      現在、他の稼働メンバーはいません（右上の「QR招待」から参加できます）
-                    </div>
-                  ) : (
-                    otherMembers.map((m) => {
-                      const spec = findSpecForMachine(m.machine);
-                      const gm = findGuideByName(m.machine);
-                      const mIsAT = spec
-                        ? spec.type === 'AT'
-                        : gm
-                          ? gm.category === 'smart_at' || gm.category === 'medal_at'
-                          : false;
-                      const badge = m.hideStats ? '' : formatConfirmBadge(m.confirmMin);
-                      const isSelected = selectedUid === m.uid;
+                  {allMembersOrdered.map((m) => {
+                    const isSelfCard = m.uid === uid;
+                    const spec = findSpecForMachine(m.machine);
+                    const gm = findGuideByName(m.machine);
+                    const mIsAT = spec
+                      ? spec.type === 'AT'
+                      : gm
+                        ? gm.category === 'smart_at' || gm.category === 'medal_at'
+                        : false;
+                    const isHidden = !isSelfCard && Boolean(m.hideStats);
+                    const badge = isHidden ? '' : formatConfirmBadge(m.confirmMin);
+                    const isSelected = selectedUid === m.uid;
 
-                      return (
-                        <button
-                          key={m.uid}
-                          type="button"
-                          onClick={() => {
-                            vibrateTap();
-                            setSelectedUid(isSelected ? null : m.uid);
-                          }}
-                          style={{
-                            flex: '0 0 auto',
-                            minHeight: 'auto',
-                            padding: '5px 9px',
-                            borderRadius: '8px',
-                            textAlign: 'left',
-                            background: isSelected ? 'rgba(56,189,248,0.2)' : '#0f172a',
-                            border: isSelected ? '1px solid #38bdf8' : '1px solid #334155',
-                            opacity: m.status === 'done' ? 0.6 : 1,
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', fontWeight: 700, color: '#f8fafc' }}>
-                            <span>
-                              {m.status === 'break' ? '☕' : m.status === 'done' ? '🏁' : '🟢'} {m.name}
+                    return (
+                      <button
+                        key={m.uid}
+                        type="button"
+                        onClick={() => {
+                          vibrateTap();
+                          setSelectedUid(isSelected ? null : m.uid);
+                        }}
+                        style={{
+                          flex: '0 0 auto',
+                          minHeight: 'auto',
+                          padding: '5px 9px',
+                          borderRadius: '8px',
+                          textAlign: 'left',
+                          background: isSelected
+                            ? 'rgba(56,189,248,0.22)'
+                            : isSelfCard
+                              ? 'rgba(16,185,129,0.12)'
+                              : '#0f172a',
+                          border: isSelected
+                            ? '1px solid #38bdf8'
+                            : isSelfCard
+                              ? '1px solid rgba(16,185,129,0.65)'
+                              : '1px solid #334155',
+                          opacity: m.status === 'done' ? 0.6 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', fontWeight: 700, color: '#f8fafc' }}>
+                          {isSelfCard && (
+                            <span
+                              style={{
+                                fontSize: '0.58rem',
+                                padding: '0px 4px',
+                                borderRadius: '3px',
+                                background: '#10b981',
+                                color: '#052e16',
+                                fontWeight: 800,
+                              }}
+                            >
+                              自分
                             </span>
-                            {badge && (
-                              <span
-                                style={{
-                                  fontSize: '0.6rem',
-                                  padding: '0px 4px',
-                                  borderRadius: '3px',
-                                  background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
-                                  color: '#fff',
-                                }}
-                              >
-                                {badge}
+                          )}
+                          <span>
+                            {m.status === 'break' ? '☕' : m.status === 'done' ? '🏁' : '🟢'} {m.name}
+                          </span>
+                          {badge && (
+                            <span
+                              style={{
+                                fontSize: '0.6rem',
+                                padding: '0px 4px',
+                                borderRadius: '3px',
+                                background: m.confirmMin >= 6 ? '#10b981' : '#d97706',
+                                color: '#fff',
+                              }}
+                            >
+                              {badge}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.68rem', color: '#cbd5e1', marginTop: '2px', whiteSpace: 'nowrap' }}>
+                          {isHidden ? (
+                            <span style={{ color: '#94a3b8' }}>🙈 数値ひかえめ</span>
+                          ) : mIsAT ? (
+                            <>
+                              <span>{m.games}G</span>
+                              <span style={{ marginLeft: '5px', color: '#fb7185', fontWeight: 700 }}>
+                                初{m.big}
                               </span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: '0.68rem', color: '#cbd5e1', marginTop: '2px', whiteSpace: 'nowrap' }}>
-                            {m.hideStats ? (
-                              <span style={{ color: '#94a3b8' }}>🙈 数値ひかえめ</span>
-                            ) : mIsAT ? (
-                              <>
-                                <span>{m.games}G</span>
-                                <span style={{ marginLeft: '5px', color: '#fb7185', fontWeight: 700 }}>
-                                  初{m.big}
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <span>{m.games}G</span>
-                                <span style={{ marginLeft: '5px', color: '#fb7185', fontWeight: 700 }}>
-                                  B{m.big}
-                                </span>
-                                <span style={{ marginLeft: '4px', color: '#60a5fa', fontWeight: 700 }}>
-                                  R{m.reg}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })
-                  )}
+                            </>
+                          ) : (
+                            <>
+                              <span>{m.games}G</span>
+                              <span style={{ marginLeft: '5px', color: '#fb7185', fontWeight: 700 }}>
+                                B{m.big}
+                              </span>
+                              <span style={{ marginLeft: '4px', color: '#60a5fa', fontWeight: 700 }}>
+                                R{m.reg}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {otherMembers.length > 0 && (
+                {allMembersOrdered.length > 0 && (
                   <button
                     type="button"
                     className="btn-sm"
@@ -2690,20 +2699,21 @@ export default function App() {
                 )}
               </div>
 
-              {/* オンデマンド展開：仲間全員の比較一覧表 */}
-              {showMemberTable && otherMembers.length > 0 && (
+              {/* オンデマンド展開：全員の比較一覧表（自分を最上段に表示） */}
+              {showMemberTable && allMembersOrdered.length > 0 && (
                 <div className="card" style={{ padding: '8px', overflowX: 'auto', borderColor: '#7c3aed' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.76rem' }}>
                     <thead>
                       <tr style={{ borderBottom: '1px solid var(--border)', color: '#94a3b8', textAlign: 'left' }}>
-                        <th style={{ padding: '6px 4px' }}>仲間 / 台</th>
+                        <th style={{ padding: '6px 4px' }}>メンバー / 台</th>
                         <th style={{ padding: '6px 4px' }}>G数 / B・R</th>
                         <th style={{ padding: '6px 4px', textAlign: 'right' }}>期待割</th>
                         <th style={{ padding: '6px 4px', textAlign: 'center' }}>判定</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {otherMembers.map((m) => {
+                      {allMembersOrdered.map((m) => {
+                        const isSelfRow = m.uid === uid;
                         const spec = findSpecForMachine(m.machine);
                         const gm = findGuideByName(m.machine);
                         const mIsAT = spec
@@ -2711,15 +2721,16 @@ export default function App() {
                           : gm
                             ? gm.category === 'smart_at' || gm.category === 'medal_at'
                             : false;
+                        const isHidden = !isSelfRow && Boolean(m.hideStats);
                         const allowed = spec ? getAllowedSettings(spec.settings, m.confirmMin) : undefined;
                         const res =
-                          m.hideStats || !spec
+                          isHidden || !spec
                             ? null
                             : estimateSettings(spec, m.games, m.big, m.reg, {
                                 prior,
                                 allowedSettings: allowed,
                               });
-                        const badge = m.hideStats ? '' : formatConfirmBadge(m.confirmMin);
+                        const badge = isHidden ? '' : formatConfirmBadge(m.confirmMin);
                         const stInfo = getStatusInfo(m.status);
                         const sig = res ? getQuantSignal(res.expectedPayout, res.lowSettingProb, m.games) : null;
                         const isSelected = selectedUid === m.uid;
@@ -2733,13 +2744,31 @@ export default function App() {
                             }}
                             style={{
                               borderBottom: '1px solid #1e293b',
-                              background: isSelected ? 'rgba(56,189,248,0.14)' : 'transparent',
+                              background: isSelected
+                                ? 'rgba(56,189,248,0.16)'
+                                : isSelfRow
+                                  ? 'rgba(16,185,129,0.1)'
+                                  : 'transparent',
                               opacity: m.status === 'done' ? 0.6 : 1,
                               cursor: 'pointer',
                             }}
                           >
                             <td style={{ padding: '8px 4px' }}>
                               <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                                {isSelfRow && (
+                                  <span
+                                    style={{
+                                      fontSize: '0.6rem',
+                                      padding: '0px 4px',
+                                      borderRadius: '3px',
+                                      background: '#10b981',
+                                      color: '#052e16',
+                                      fontWeight: 800,
+                                    }}
+                                  >
+                                    自分
+                                  </span>
+                                )}
                                 <span>{m.name}</span>
                                 <span
                                   className="status-badge"
@@ -2849,7 +2878,7 @@ export default function App() {
 
               {/* タップした参加者の稼働詳細カード（以前の仕様） */}
               {selectedMember &&
-                renderDetailCard(selectedMember, false, () => setSelectedUid(null))}
+                renderDetailCard(selectedMember, selectedMember.uid === uid, () => setSelectedUid(null))}
 
               {/* 同一機種の島合算バー */}
               {islandSummaries.map((isl) => (
