@@ -788,37 +788,47 @@ export default function App() {
       triggerToast('総回転数を入力してから共有してください');
       return;
     }
-    await commitStatsInputs();
+    try {
+      await commitStatsInputs();
 
-    const allowed = currentSpec ? getAllowedSettings(currentSpec.settings, confirmMin) : undefined;
-    const res = currentSpec
-      ? estimateSettings(currentSpec, curG, curB, curR, { prior, allowedSettings: allowed })
-      : null;
-    const probText = isAT ? formatProb(curG, curB) : formatProb(curG, curB + curR);
-    const sig = res
-      ? getQuantSignal(res.expectedPayout, res.lowSettingProb, curG)
-      : { label: '数値共有', color: '#38bdf8', bg: 'rgba(56,189,248,0.16)' };
+      const allowed = currentSpec ? getAllowedSettings(currentSpec.settings, confirmMin) : undefined;
+      const res = currentSpec
+        ? estimateSettings(currentSpec, curG, curB, curR, { prior, allowedSettings: allowed })
+        : null;
+      const probText = isAT ? formatProb(curG, curB) : formatProb(curG, curB + curR);
+      const sig = res
+        ? getQuantSignal(res.expectedPayout, res.lowSettingProb, curG)
+        : { label: '数値共有', color: '#38bdf8', bg: 'rgba(56,189,248,0.16)' };
 
-    const card: BattleCardData = {
-      machine,
-      unitNo: unitNo.trim() || undefined,
-      games: curG,
-      big: curB,
-      reg: curR,
-      isAT,
-      hitLabel: currentSpec?.hitLabel,
-      probText,
-      expectedPayout: res ? res.expectedPayout : null,
-      setting4PlusProb: res ? res.setting4PlusProb : null,
-      signalLabel: sig.label,
-      signalColor: sig.color,
-      signalBg: sig.bg,
-      confirmMin,
-      prior,
-      note: note.trim() || undefined,
-    };
-    await handleSendMessage('', true, confirmMin >= 2, { battleCard: card });
-    triggerToast('💬 戦況カードをチャットへ共有しました');
+      const trimmedUnitNo = unitNo.trim();
+      const trimmedNote = note.trim();
+      const hitLbl = currentSpec?.hitLabel;
+
+      const card: BattleCardData = {
+        machine,
+        games: curG,
+        big: curB,
+        reg: curR,
+        isAT,
+        probText,
+        expectedPayout: res ? res.expectedPayout : null,
+        setting4PlusProb: res ? res.setting4PlusProb : null,
+        signalLabel: sig.label,
+        signalColor: sig.color,
+        signalBg: sig.bg,
+        confirmMin,
+        prior,
+        ...(trimmedUnitNo ? { unitNo: trimmedUnitNo } : {}),
+        ...(hitLbl ? { hitLabel: hitLbl } : {}),
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      };
+      await handleSendMessage('', true, confirmMin >= 2, { battleCard: card });
+      setActiveTab('chat');
+      triggerToast('💬 戦況カードをチャットへ共有しました');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '送信に失敗しました';
+      triggerToast(`⚠️ 共有エラー: ${msg}`);
+    }
   };
 
   const handleRelocateReset = async () => {
