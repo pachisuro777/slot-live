@@ -63,7 +63,7 @@ export default function MachinePickerModal({
       >
         <div className="row space-between mb-8">
           <strong style={{ fontSize: '0.96rem', color: '#38bdf8' }}>
-            🎰 機種選択ピッカー ({filtered.length}件)
+            🎰 機種選択 ({filtered.length}件)
           </strong>
           <button className="btn-sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={onClose}>
             閉じる
