@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface CounterSlot {
   id: string;
@@ -90,6 +90,9 @@ export default function SupportTab({
     summary: false,
   });
 
+  // タップ時クリア前の元値を保持（未入力で離れた際の復元用）
+  const prevValRef = useRef<Record<string, string>>({});
+
   // ① 簡易収支＆損益分岐 ＋ ④ 貯メダル再プレイ枠 ＋ ⑤ 軍資金上限
   const [medalsInput, setMedalsInput] = useState<string>(() => localStorage.getItem('sl_support_medals') || '0');
   const [rateIdx, setRateIdx] = useState<number>(() => Number(localStorage.getItem('sl_support_rate_idx')) || 0);
@@ -105,8 +108,10 @@ export default function SupportTab({
   const [customDenom, setCustomDenom] = useState<string>('');
 
   // ③ ぶどう逆算（Aタイプ向け）
-  const [bigPay, setBigPay] = useState<number>(() => Number(localStorage.getItem('sl_grape_big_pay')) || 240);
-  const [regPay, setRegPay] = useState<number>(() => Number(localStorage.getItem('sl_grape_reg_pay')) || 96);
+  const [bigPayInput, setBigPayInput] = useState<string>(() => localStorage.getItem('sl_grape_big_pay') || '240');
+  const [regPayInput, setRegPayInput] = useState<string>(() => localStorage.getItem('sl_grape_reg_pay') || '96');
+  const bigPay = Number(bigPayInput || prevValRef.current.bigPay || 240) || 0;
+  const regPay = Number(regPayInput || prevValRef.current.regPay || 96) || 0;
 
   // ④ スマスロ・AT機向け（スルー回数・AT間G・有利区間差枚）
   const [throughCount, setThroughCount] = useState<number>(() => Number(localStorage.getItem('sl_at_through')) || 0);
@@ -396,16 +401,21 @@ export default function SupportTab({
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
-                  placeholder={String(medals)}
+                  placeholder={prevValRef.current.medals || String(medals)}
                   value={medalsInput}
-                  onFocus={() => setMedalsInput('')}
+                  onFocus={() => {
+                    prevValRef.current.medals = medalsInput || '0';
+                    setMedalsInput('');
+                  }}
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     setMedalsInput(v);
-                    localStorage.setItem('sl_support_medals', v || '0');
+                    if (v !== '') localStorage.setItem('sl_support_medals', v);
                   }}
                   onBlur={() => {
-                    if (medalsInput.trim() === '') setMedalsInput(String(medals));
+                    const next = medalsInput.trim() === '' ? (prevValRef.current.medals || '0') : medalsInput;
+                    setMedalsInput(next);
+                    localStorage.setItem('sl_support_medals', next);
                   }}
                 />
               </div>
@@ -507,11 +517,21 @@ export default function SupportTab({
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
-                  value={bigPay}
+                  placeholder={prevValRef.current.bigPay || bigPayInput || '240'}
+                  value={bigPayInput}
+                  onFocus={() => {
+                    prevValRef.current.bigPay = bigPayInput || '240';
+                    setBigPayInput('');
+                  }}
                   onChange={(e) => {
-                    const v = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
-                    setBigPay(v);
-                    localStorage.setItem('sl_grape_big_pay', String(v));
+                    const v = e.target.value.replace(/[^0-9]/g, '');
+                    setBigPayInput(v);
+                    if (v !== '') localStorage.setItem('sl_grape_big_pay', v);
+                  }}
+                  onBlur={() => {
+                    const next = bigPayInput.trim() === '' ? (prevValRef.current.bigPay || '240') : bigPayInput;
+                    setBigPayInput(next);
+                    localStorage.setItem('sl_grape_big_pay', next);
                   }}
                 />
               </div>
@@ -521,11 +541,21 @@ export default function SupportTab({
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
-                  value={regPay}
+                  placeholder={prevValRef.current.regPay || regPayInput || '96'}
+                  value={regPayInput}
+                  onFocus={() => {
+                    prevValRef.current.regPay = regPayInput || '96';
+                    setRegPayInput('');
+                  }}
                   onChange={(e) => {
-                    const v = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
-                    setRegPay(v);
-                    localStorage.setItem('sl_grape_reg_pay', String(v));
+                    const v = e.target.value.replace(/[^0-9]/g, '');
+                    setRegPayInput(v);
+                    if (v !== '') localStorage.setItem('sl_grape_reg_pay', v);
+                  }}
+                  onBlur={() => {
+                    const next = regPayInput.trim() === '' ? (prevValRef.current.regPay || '96') : regPayInput;
+                    setRegPayInput(next);
+                    localStorage.setItem('sl_grape_reg_pay', next);
                   }}
                 />
               </div>
@@ -631,14 +661,22 @@ export default function SupportTab({
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  placeholder={prevValRef.current.atGap || atGapGames || '0'}
                   value={atGapGames}
-                  onFocus={() => setAtGapGames('')}
+                  onFocus={() => {
+                    prevValRef.current.atGap = atGapGames || '0';
+                    setAtGapGames('');
+                  }}
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     setAtGapGames(v);
-                    localStorage.setItem('sl_at_gap_g', v || '0');
+                    if (v !== '') localStorage.setItem('sl_at_gap_g', v);
                   }}
-                  onBlur={() => { if (!atGapGames) setAtGapGames('0'); }}
+                  onBlur={() => {
+                    const next = atGapGames.trim() === '' ? (prevValRef.current.atGap || '0') : atGapGames;
+                    setAtGapGames(next);
+                    localStorage.setItem('sl_at_gap_g', next);
+                  }}
                 />
               </div>
               <div style={{ flex: 1 }}>
@@ -646,15 +684,22 @@ export default function SupportTab({
                 <input
                   type="text"
                   inputMode="text"
-                  placeholder="例：+1200 / -800"
+                  placeholder={prevValRef.current.yuuri || yuuriDiff || '例：+1200 / -800'}
                   value={yuuriDiff}
-                  onFocus={() => setYuuriDiff('')}
+                  onFocus={() => {
+                    prevValRef.current.yuuri = yuuriDiff || '0';
+                    setYuuriDiff('');
+                  }}
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9+-]/g, '');
                     setYuuriDiff(v);
-                    localStorage.setItem('sl_at_yuuri_diff', v || '0');
+                    if (v !== '') localStorage.setItem('sl_at_yuuri_diff', v);
                   }}
-                  onBlur={() => { if (!yuuriDiff) setYuuriDiff('0'); }}
+                  onBlur={() => {
+                    const next = yuuriDiff.trim() === '' ? (prevValRef.current.yuuri || '0') : yuuriDiff;
+                    setYuuriDiff(next);
+                    localStorage.setItem('sl_at_yuuri_diff', next);
+                  }}
                 />
               </div>
             </div>
@@ -798,10 +843,16 @@ export default function SupportTab({
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  placeholder={prevValRef.current.ceilCur || ceilCurG || '0'}
                   value={ceilCurG}
-                  onFocus={() => setCeilCurG('')}
+                  onFocus={() => {
+                    prevValRef.current.ceilCur = ceilCurG || '0';
+                    setCeilCurG('');
+                  }}
                   onChange={(e) => setCeilCurG(e.target.value.replace(/[^0-9]/g, ''))}
-                  onBlur={() => { if (!ceilCurG) setCeilCurG('0'); }}
+                  onBlur={() => {
+                    if (ceilCurG.trim() === '') setCeilCurG(prevValRef.current.ceilCur || '0');
+                  }}
                 />
               </div>
               <div style={{ flex: 1 }}>
@@ -810,20 +861,33 @@ export default function SupportTab({
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  placeholder={prevValRef.current.ceilTgt || ceilTargetG || '1000'}
                   value={ceilTargetG}
-                  onFocus={() => setCeilTargetG('')}
+                  onFocus={() => {
+                    prevValRef.current.ceilTgt = ceilTargetG || '1000';
+                    setCeilTargetG('');
+                  }}
                   onChange={(e) => setCeilTargetG(e.target.value.replace(/[^0-9]/g, ''))}
-                  onBlur={() => { if (!ceilTargetG) setCeilTargetG('1000'); }}
+                  onBlur={() => {
+                    if (ceilTargetG.trim() === '') setCeilTargetG(prevValRef.current.ceilTgt || '1000');
+                  }}
                 />
               </div>
               <div style={{ flex: 0.8 }}>
                 <label className="label">ベース/1k</label>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
+                  inputMode="decimal"
+                  placeholder={prevValRef.current.base || basePer1k || '32'}
                   value={basePer1k}
+                  onFocus={() => {
+                    prevValRef.current.base = basePer1k || '32';
+                    setBasePer1k('');
+                  }}
                   onChange={(e) => setBasePer1k(e.target.value.replace(/[^0-9.]/g, ''))}
+                  onBlur={() => {
+                    if (basePer1k.trim() === '') setBasePer1k(prevValRef.current.base || '32');
+                  }}
                 />
               </div>
             </div>

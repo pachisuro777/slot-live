@@ -373,6 +373,7 @@ export default function App() {
   const [breakMins, setBreakMins] = useState<number>(50);
   const [machine, setMachine] = useState<string>(MACHINE_SPECS[0].name);
   const [unitNo, setUnitNo] = useState<string>('');
+  const [unitNoInput, setUnitNoInput] = useState<string>('');
   const [games, setGames] = useState<number>(0);
   const [big, setBig] = useState<number>(0);
   const [reg, setReg] = useState<number>(0);
@@ -384,7 +385,7 @@ export default function App() {
   const [gamesInput, setGamesInput] = useState<string>('0');
   const [bigInput, setBigInput] = useState<string>('0');
   const [regInput, setRegInput] = useState<string>('0');
-  const focusedStatRef = useRef<'games' | 'big' | 'reg' | null>(null);
+  const focusedStatRef = useRef<'unitNo' | 'games' | 'big' | 'reg' | null>(null);
 
   // メンバー・空き台・チャット
   const [members, setMembers] = useState<MemberStatus[]>([]);
@@ -588,7 +589,9 @@ export default function App() {
             setBreakStart(data.breakStart || '');
             setBreakMins(Number(data.breakMins) || 50);
             setMachine(mName);
-            setUnitNo(data.unitNo || '');
+            const uVal = data.unitNo || '';
+            setUnitNo(uVal);
+            if (focusedStatRef.current !== 'unitNo') setUnitNoInput(uVal);
             setGames(gVal);
             setBig(bVal);
             setReg(rVal);
@@ -887,6 +890,8 @@ export default function App() {
     setMachine(nextName);
     if (shouldReset) {
       setUnitNo('');
+    setUnitNoInput('');
+      setUnitNoInput('');
       setGames(0);
       setBig(0);
       setReg(0);
@@ -1139,6 +1144,7 @@ export default function App() {
       }
     }
     setUnitNo('');
+    setUnitNoInput('');
     setGames(0);
     setBig(0);
     setReg(0);
@@ -1916,7 +1922,7 @@ export default function App() {
           <div className="modal-overlay" onClick={() => setShowVacantModal(false)}>
             <form className="modal-box" onClick={(e) => e.stopPropagation()} onSubmit={handlePostVacantCard}>
               <div className="row space-between mb-12">
-                <strong style={{ fontSize: '0.96rem', color: '#34d399' }}>🎯 空き台をチャットへ共有</strong>
+                <strong style={{ fontSize: '0.96rem', color: '#34d399' }}>🎯 空き台(良台)をチャットへ共有</strong>
                 <button
                   type="button"
                   className="btn-sm"
@@ -1941,9 +1947,11 @@ export default function App() {
                   <label className="label">台番（必須）</label>
                   <input
                     type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="例：824"
                     value={vacUnitNo}
-                    onChange={(e) => setVacUnitNo(e.target.value)}
+                    onChange={(e) => setVacUnitNo(e.target.value.replace(/[^0-9]/g, ''))}
                     required
                   />
                 </div>
@@ -3065,10 +3073,22 @@ export default function App() {
                     <label className="label">台番</label>
                     <input
                       type="text"
-                      placeholder="811"
-                      value={unitNo}
-                      onChange={(e) => setUnitNo(e.target.value)}
-                      onBlur={() => syncMyStatus()}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      placeholder={unitNo || '811'}
+                      value={unitNoInput}
+                      onFocus={() => {
+                        focusedStatRef.current = 'unitNo';
+                        setUnitNoInput('');
+                      }}
+                      onChange={(e) => setUnitNoInput(e.target.value.replace(/[^0-9]/g, ''))}
+                      onBlur={() => {
+                        if (focusedStatRef.current === 'unitNo') focusedStatRef.current = null;
+                        const nextUnit = unitNoInput.trim() === '' ? unitNo : unitNoInput.trim();
+                        setUnitNo(nextUnit);
+                        setUnitNoInput(nextUnit);
+                        syncMyStatus({ unitNo: nextUnit });
+                      }}
                     />
                   </div>
                 </div>
