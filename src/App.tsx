@@ -2179,22 +2179,25 @@ export default function App() {
             {joinedRoom && (
               <button
                 type="button"
-                title="タップで招待コードをコピー"
-                onClick={handleCopyRoomCode}
+                title="タップでQR招待・コードコピーを開く"
+                onClick={() => {
+                  vibrateTap();
+                  setShowQrModal(true);
+                }}
                 style={{
                   minHeight: '24px',
                   padding: '1px 7px',
                   fontSize: '0.7rem',
                   fontWeight: 800,
-                  letterSpacing: '0.08em',
+                  letterSpacing: '0.06em',
                   borderRadius: '6px',
                   background: 'rgba(56, 189, 248, 0.16)',
-                  border: '1px solid rgba(56, 189, 248, 0.5)',
+                  border: '1px solid rgba(56, 189, 248, 0.55)',
                   color: '#38bdf8',
                   whiteSpace: 'nowrap',
                 }}
               >
-                {codeCopied ? 'コピー済' : joinedRoom}
+                {joinedRoom} ▾QR
               </button>
             )}
           </div>
@@ -2242,20 +2245,7 @@ export default function App() {
               >
                 📢
               </button>
-              <button
-                className="btn-sm"
-                style={{
-                  padding: '6px 8px',
-                  background: 'linear-gradient(180deg, #0ea5e9, #0284c7)',
-                  whiteSpace: 'nowrap',
-                }}
-                onClick={() => {
-                  vibrateTap();
-                  setShowQrModal(true);
-                }}
-              >
-                QR招待
-              </button>
+
               <button className="btn-sm" style={{ whiteSpace: 'nowrap' }} onClick={handleLeave}>
                 退出
               </button>
@@ -3321,11 +3311,18 @@ export default function App() {
             <SupportTab
               totalInvestYen={totalInvestYen}
               onChangeTotalInvest={handleChangeTotalInvest}
+              store={store || roomDefaultStore}
+              machine={machine}
+              unitNo={unitNo}
               currentGames={liveG}
+              currentBig={liveB}
+              currentReg={liveR}
+              isAT={isAT}
               playStatus={status}
               breakStart={breakStart}
               breakMins={breakMins}
               onVibrate={vibrateTap}
+              onToast={triggerToast}
             />
           ) : (
             /* 以前のチャットタブ（写真共有＋戦況カード＋スタンプ＋個別DM） */
@@ -3336,7 +3333,7 @@ export default function App() {
                   <span style={{ fontSize: '0.72rem', color: '#c084fc' }}>🔒 個別送信モード</span>
                 )}
               </div>
-              <div className="chat-list">
+              <div className="chat-list" style={{ paddingBottom: '110px' }}>
                 {visibleMessages.length === 0 ? (
                   <div className="muted" style={{ textAlign: 'center', marginTop: '24px' }}>
                     下の 📷（写真）や 😀（スタンプ）から送るか、コメントを入力してください
@@ -3693,6 +3690,22 @@ export default function App() {
                 <div ref={chatEndRef} />
               </div>
 
+              {/* 画面下部固定のチャット入力エリア */}
+              <div
+                style={{
+                  position: 'fixed',
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  maxWidth: '560px',
+                  margin: '0 auto',
+                  zIndex: 40,
+                  background: '#0f172a',
+                  borderTop: '1px solid var(--border)',
+                  padding: '8px 10px calc(8px + env(safe-area-inset-bottom))',
+                  boxShadow: '0 -4px 16px rgba(0, 0, 0, 0.45)',
+                }}
+              >
               {showStamps && (
                 <div className="stamp-drawer">
                   <div className="muted" style={{ fontSize: '0.68rem' }}>確定報告（ベイズ連動）</div>
@@ -3866,6 +3879,7 @@ export default function App() {
                   送信
                 </button>
               </form>
+              </div>
             </div>
           )}
         </>
