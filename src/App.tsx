@@ -384,6 +384,7 @@ export default function App() {
   const [gamesInput, setGamesInput] = useState<string>('0');
   const [bigInput, setBigInput] = useState<string>('0');
   const [regInput, setRegInput] = useState<string>('0');
+  const focusedStatRef = useRef<'games' | 'big' | 'reg' | null>(null);
 
   // メンバー・空き台・チャット
   const [members, setMembers] = useState<MemberStatus[]>([]);
@@ -591,9 +592,9 @@ export default function App() {
             setGames(gVal);
             setBig(bVal);
             setReg(rVal);
-            setGamesInput(String(gVal));
-            setBigInput(String(bVal));
-            setRegInput(String(rVal));
+            if (focusedStatRef.current !== 'games') setGamesInput(String(gVal));
+            if (focusedStatRef.current !== 'big') setBigInput(String(bVal));
+            if (focusedStatRef.current !== 'reg') setRegInput(String(rVal));
             setConfirmMin(Number(data.confirmMin) || 0);
             setNote(data.note || '');
             setHideStats(hidden);
@@ -743,7 +744,7 @@ export default function App() {
     );
   };
 
-  const commitStatsInputs = async () => {
+  const commitStatsInputs = async (blurredField?: 'games' | 'big' | 'reg') => {
     const nextG = gamesInput.trim() === '' ? games : Math.max(0, Math.floor(Number(gamesInput) || 0));
     const nextB = bigInput.trim() === '' ? big : Math.max(0, Math.floor(Number(bigInput) || 0));
     const nextR = isAT
@@ -754,9 +755,15 @@ export default function App() {
     setGames(nextG);
     setBig(nextB);
     setReg(nextR);
-    setGamesInput(String(nextG));
-    setBigInput(String(nextB));
-    setRegInput(String(nextR));
+    if (!blurredField || blurredField === 'games') {
+      if (focusedStatRef.current !== 'games') setGamesInput(String(nextG));
+    }
+    if (!blurredField || blurredField === 'big') {
+      if (focusedStatRef.current !== 'big') setBigInput(String(nextB));
+    }
+    if (!blurredField || blurredField === 'reg') {
+      if (focusedStatRef.current !== 'reg') setRegInput(String(nextR));
+    }
     await syncMyStatus({ games: nextG, big: nextB, reg: nextR });
   };
 
@@ -3106,9 +3113,15 @@ export default function App() {
                         pattern="[0-9]*"
                         placeholder={String(games)}
                         value={gamesInput}
-                        onFocus={() => setGamesInput('')}
+                        onFocus={() => {
+                          focusedStatRef.current = 'games';
+                          setGamesInput('');
+                        }}
                         onChange={(e) => setGamesInput(e.target.value.replace(/[^0-9]/g, ''))}
-                        onBlur={commitStatsInputs}
+                        onBlur={() => {
+                          if (focusedStatRef.current === 'games') focusedStatRef.current = null;
+                          commitStatsInputs('games');
+                        }}
                       />
                     </div>
                     <div style={{ flex: 1 }}>
@@ -3119,9 +3132,15 @@ export default function App() {
                         pattern="[0-9]*"
                         placeholder={String(big)}
                         value={bigInput}
-                        onFocus={() => setBigInput('')}
+                        onFocus={() => {
+                          focusedStatRef.current = 'big';
+                          setBigInput('');
+                        }}
                         onChange={(e) => setBigInput(e.target.value.replace(/[^0-9]/g, ''))}
-                        onBlur={commitStatsInputs}
+                        onBlur={() => {
+                          if (focusedStatRef.current === 'big') focusedStatRef.current = null;
+                          commitStatsInputs('big');
+                        }}
                       />
                     </div>
                     {!isAT && (
@@ -3133,9 +3152,15 @@ export default function App() {
                           pattern="[0-9]*"
                           placeholder={String(reg)}
                           value={regInput}
-                          onFocus={() => setRegInput('')}
+                          onFocus={() => {
+                            focusedStatRef.current = 'reg';
+                            setRegInput('');
+                          }}
                           onChange={(e) => setRegInput(e.target.value.replace(/[^0-9]/g, ''))}
-                          onBlur={commitStatsInputs}
+                          onBlur={() => {
+                            if (focusedStatRef.current === 'reg') focusedStatRef.current = null;
+                            commitStatsInputs('reg');
+                          }}
                         />
                       </div>
                     )}
@@ -3292,7 +3317,7 @@ export default function App() {
                       setShowVacantModal(true);
                     }}
                   >
-                    🎯 空き台登録
+                    🎯 空き台(良台)登録
                   </button>
                   <button
                     type="button"
