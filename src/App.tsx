@@ -3254,11 +3254,16 @@ export default function App() {
                     className="btn-sm"
                     style={{
                       minHeight: '38px',
-                      background: 'linear-gradient(180deg, #10b981, #059669)',
+                      background: '#1e293b',
+                      borderColor: 'rgba(16, 185, 129, 0.5)',
                     }}
-                    onClick={handleShareMyBattleCard}
+                    onClick={() => {
+                      vibrateTap();
+                      setVacStore(store || roomDefaultStore);
+                      setShowVacantModal(true);
+                    }}
                   >
-                    💬 戦況をチャットへ共有
+                    🎯 空き台登録
                   </button>
                   <button
                     type="button"
@@ -3279,16 +3284,11 @@ export default function App() {
                     className="btn-sm"
                     style={{
                       minHeight: '38px',
-                      background: '#1e293b',
-                      borderColor: 'rgba(16, 185, 129, 0.5)',
+                      background: 'linear-gradient(180deg, #10b981, #059669)',
                     }}
-                    onClick={() => {
-                      vibrateTap();
-                      setVacStore(store || roomDefaultStore);
-                      setShowVacantModal(true);
-                    }}
+                    onClick={handleShareMyBattleCard}
                   >
-                    🎯 空き台登録
+                    💬 戦況をチャットへ共有
                   </button>
                 </div>
               </div>
@@ -3326,14 +3326,31 @@ export default function App() {
             />
           ) : (
             /* 以前のチャットタブ（写真共有＋戦況カード＋スタンプ＋個別DM） */
-            <div className="chat-box">
+            <div
+              className="chat-box"
+              style={{
+                height: 'auto',
+                maxHeight: 'none',
+                minHeight: 'calc(100dvh - 190px)',
+                overflow: 'visible',
+                paddingBottom: '88px',
+              }}
+            >
               <div className="chat-header row space-between">
                 <span>💬 ライブチャット ({joinedRoom})</span>
                 {chatTargetUid !== 'ALL' && (
                   <span style={{ fontSize: '0.72rem', color: '#c084fc' }}>🔒 個別送信モード</span>
                 )}
               </div>
-              <div className="chat-list" style={{ paddingBottom: '110px' }}>
+              <div
+                className="chat-list"
+                style={{
+                  height: 'auto',
+                  maxHeight: 'none',
+                  overflowY: 'visible',
+                  paddingBottom: '16px',
+                }}
+              >
                 {visibleMessages.length === 0 ? (
                   <div className="muted" style={{ textAlign: 'center', marginTop: '24px' }}>
                     下の 📷（写真）や 😀（スタンプ）から送るか、コメントを入力してください
