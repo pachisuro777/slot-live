@@ -141,6 +141,11 @@ const MSG_REACTIONS = [
   { key: 'fight', label: '🙏 ファイト' },
 ] as const;
 
+const CONFIRM_REACTIONS = [
+  { key: 'congrats', label: '🎊 おめ' },
+  { key: 'nice', label: '🔥 ナイス' },
+] as const;
+
 const FIELD_CALL_PRESETS = [
   { label: '🎯 良台空きあり！', placeholder: '例：マイジャグ 811番' },
   { label: '👀 ちょっと来て', placeholder: '例：角台付近、相談あり' },
@@ -3123,45 +3128,52 @@ export default function App() {
                             {msg.text && <div>{msg.text}</div>}
                           </div>
                         )}
-                        {/* 投稿タイプ別 1タップリアクション */}
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: '4px',
-                            marginTop: '4px',
-                            justifyContent: isMine ? 'flex-end' : 'flex-start',
-                          }}
-                        >
-                          {(card ? CARD_REACTIONS : MSG_REACTIONS).map((r) => {
-                            const voters = msg.reactions?.[r.key] || {};
-                            const count = Object.values(voters).filter(Boolean).length;
-                            const active = Boolean(voters[uid]);
-                            return (
-                              <button
-                                key={r.key}
-                                type="button"
-                                onClick={() => handleToggleReaction(msg, r.key, Boolean(card))}
-                                style={{
-                                  minHeight: '24px',
-                                  padding: '2px 7px',
-                                  fontSize: '0.68rem',
-                                  borderRadius: '999px',
-                                  background: active ? 'rgba(56,189,248,0.22)' : 'rgba(15,23,42,0.85)',
-                                  border: active ? '1px solid #38bdf8' : '1px solid #334155',
-                                  color: active ? '#e0f2fe' : '#94a3b8',
-                                }}
-                              >
-                                {r.label}
-                                {count > 0 && (
-                                  <span style={{ marginLeft: '3px', fontWeight: 800, color: '#f8fafc' }}>
-                                    {count}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {/* 投稿タイプ別 1タップリアクション（戦況カード・写真・確定スタンプのみ表示） */}
+                        {(card || msg.imageData || msg.isConfirm) && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '4px',
+                              marginTop: '4px',
+                              justifyContent: isMine ? 'flex-end' : 'flex-start',
+                            }}
+                          >
+                            {(card
+                              ? CARD_REACTIONS
+                              : msg.imageData
+                                ? MSG_REACTIONS
+                                : CONFIRM_REACTIONS
+                            ).map((r) => {
+                              const voters = msg.reactions?.[r.key] || {};
+                              const count = Object.values(voters).filter(Boolean).length;
+                              const active = Boolean(voters[uid]);
+                              return (
+                                <button
+                                  key={r.key}
+                                  type="button"
+                                  onClick={() => handleToggleReaction(msg, r.key, Boolean(card))}
+                                  style={{
+                                    minHeight: '24px',
+                                    padding: '2px 7px',
+                                    fontSize: '0.68rem',
+                                    borderRadius: '999px',
+                                    background: active ? 'rgba(56,189,248,0.22)' : 'rgba(15,23,42,0.85)',
+                                    border: active ? '1px solid #38bdf8' : '1px solid #334155',
+                                    color: active ? '#e0f2fe' : '#94a3b8',
+                                  }}
+                                >
+                                  {r.label}
+                                  {count > 0 && (
+                                    <span style={{ marginLeft: '3px', fontWeight: 800, color: '#f8fafc' }}>
+                                      {count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                         <div className="msg-time">{formatTime(msg.createdAt)}</div>
                       </div>
                     );
