@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
+  deleteField,
   doc,
   getDoc,
   limit,
@@ -11,6 +12,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
 } from 'firebase/firestore';
 import { db, ensureAuth } from './firebase';
 import {
@@ -71,6 +73,21 @@ interface BattleCardData {
   note?: string;
 }
 
+interface CallResponse {
+  name: string;
+  action: 'going' | 'ok';
+}
+
+interface ActiveCall {
+  id: string;
+  label: string;
+  note?: string;
+  fromUid: string;
+  fromName: string;
+  createdAtMs: number;
+  responses?: Record<string, CallResponse>;
+}
+
 interface ChatMessage {
   id: string;
   uid: string;
@@ -81,6 +98,7 @@ interface ChatMessage {
   isConfirm?: boolean;
   imageData?: string;
   battleCard?: BattleCardData;
+  reactions?: Record<string, Record<string, boolean>>;
   createdAt: Timestamp | null;
 }
 
@@ -109,6 +127,27 @@ const REACTION_STAMPS = [
 ];
 
 const CONTACT_STAMPS = ['👀 周囲強', '🤔 移動検討', '☕ 休憩・飯', '🏁 お疲れ様'];
+
+const CARD_REACTIONS = [
+  { key: 'go', label: '🟢 続行' },
+  { key: 'wait', label: '🟡 様子見' },
+  { key: 'stop', label: '🔴 ヤメ' },
+] as const;
+
+const MSG_REACTIONS = [
+  { key: 'nice', label: '🔥 ナイス' },
+  { key: 'congrats', label: '🎊 おめ' },
+  { key: 'seen', label: '👀 見た' },
+  { key: 'fight', label: '🙏 ファイト' },
+] as const;
+
+const FIELD_CALL_PRESETS = [
+  { label: '🎯 良台空きあり！', placeholder: '例：マイジャグ 811番' },
+  { label: '👀 ちょっと来て', placeholder: '例：角台付近、相談あり' },
+  { label: '☕ 飯・休憩合流', placeholder: '例：12:30 入口集合' },
+] as const;
+
+const CALL_EXPIRE_MS = 15 * 60 * 1000;
 
 const SIM_GAME_OPTIONS = [1000, 2000, 4000] as const;
 const BREAK_MIN_OPTIONS = [30, 40, 50, 60] as const;
@@ -251,6 +290,14 @@ export default function App() {
   const [hallMemoUpdatedAt, setHallMemoUpdatedAt] = useState<Timestamp | null>(null);
   const [hallMemoDraft, setHallMemoDraft] = useState<string>('');
   const [showHallMemoEdit, setShowHallMemoEdit] = useState<boolean>(false);
+
+  // 現場コール（全員バナー通知）
+  const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
+  const [showCallModal, setShowCallModal] = useState<boolean>(false);
+  const [callPresetIdx, setCallPresetIdx] = useState<number>(0);
+  const [callNoteDraft, setCallNoteDraft] = useState<string>('');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const lastCallIdRef = useRef<string>('');
 
   // QR共有・拡大画像モーダル
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
@@ -420,6 +467,11 @@ export default function App() {
   }, [wakeLockEnabled, wakeLockSupported]);
 
   useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     ensureAuth()
       .then((id) => setUid(id))
       .catch((err) => setAuthError(`認証エラー: ${err.message}`));
@@ -440,6 +492,20 @@ export default function App() {
       if (typeof data.hallMemo === 'string') setHallMemo(data.hallMemo);
       setHallMemoUpdatedBy(typeof data.hallMemoUpdatedBy === 'string' ? data.hallMemoUpdatedBy : '');
       setHallMemoUpdatedAt(data.hallMemoUpdatedAt instanceof Timestamp ? data.hallMemoUpdatedAt : null);
+      if (data.activeCall && typeof data.activeCall === 'object' && data.activeCall.id) {
+        const c = data.activeCall as ActiveCall;
+        setActiveCall(c);
+        if (c.id !== lastCallIdRef.current) {
+          lastCallIdRef.current = c.id;
+          if (c.fromUid !== uid && Date.now() - c.createdAtMs < CALL_EXPIRE_MS) {
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+              navigator.vibrate([120, 60, 120]);
+            }
+          }
+        }
+      } else {
+        setActiveCall(null);
+      }
     });
     return () => unsubscribe();
   }, [uid, joinedRoom]);
@@ -570,6 +636,7 @@ export default function App() {
           isConfirm: Boolean(d.isConfirm),
           imageData: typeof d.imageData === 'string' ? d.imageData : undefined,
           battleCard: d.battleCard ? (d.battleCard as BattleCardData) : undefined,
+          reactions: d.reactions && typeof d.reactions === 'object' ? (d.reactions as Record<string, Record<string, boolean>>) : undefined,
           createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
         });
       });
@@ -831,6 +898,75 @@ export default function App() {
     }
   };
 
+  // 現場コール発信・応答・解除
+  const handleSendFieldCall = async () => {
+    if (!uid || !joinedRoom) return;
+    vibrateTap();
+    const preset = FIELD_CALL_PRESETS[callPresetIdx] || FIELD_CALL_PRESETS[0];
+    const trimmedNote = callNoteDraft.trim();
+    const newCall: ActiveCall = {
+      id: `${Date.now()}_${uid.slice(0, 6)}`,
+      label: preset.label,
+      fromUid: uid,
+      fromName: name.trim() || 'メンバー',
+      createdAtMs: Date.now(),
+      responses: {},
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+    };
+    setShowCallModal(false);
+    setCallNoteDraft('');
+    await setDoc(doc(db, 'rooms', joinedRoom), { activeCall: newCall }, { merge: true });
+    triggerToast(`📢 現場コールを発信しました`);
+  };
+
+  const handleRespondFieldCall = async (action: 'going' | 'ok') => {
+    if (!uid || !joinedRoom || !activeCall) return;
+    vibrateTap();
+    const myResp = activeCall.responses?.[uid];
+    const ref = doc(db, 'rooms', joinedRoom);
+    if (myResp && myResp.action === action) {
+      await updateDoc(ref, { [`activeCall.responses.${uid}`]: deleteField() });
+    } else {
+      await updateDoc(ref, {
+        [`activeCall.responses.${uid}`]: {
+          name: name.trim() || 'メンバー',
+          action,
+        },
+      });
+    }
+  };
+
+  const handleDismissFieldCall = async () => {
+    if (!uid || !joinedRoom) return;
+    vibrateTap();
+    await updateDoc(doc(db, 'rooms', joinedRoom), { activeCall: deleteField() });
+  };
+
+  // 投稿タイプ別1タップリアクション（ドット記法で同時タップ競合を防止）
+  const handleToggleReaction = async (msg: ChatMessage, key: string, isExclusive: boolean) => {
+    if (!uid || !joinedRoom) return;
+    vibrateTap();
+    const ref = doc(db, 'rooms', joinedRoom, 'messages', msg.id);
+    const already = Boolean(msg.reactions?.[key]?.[uid]);
+    const updates: Record<string, unknown> = {};
+    if (isExclusive) {
+      for (const r of CARD_REACTIONS) {
+        if (r.key === key) {
+          updates[`reactions.${r.key}.${uid}`] = already ? deleteField() : true;
+        } else if (msg.reactions?.[r.key]?.[uid]) {
+          updates[`reactions.${r.key}.${uid}`] = deleteField();
+        }
+      }
+    } else {
+      updates[`reactions.${key}.${uid}`] = already ? deleteField() : true;
+    }
+    try {
+      await updateDoc(ref, updates);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleRelocateReset = async () => {
     if (!window.confirm('ヤメた台の最終結果をチャットに記録し、数値をリセットしますか？')) return;
     vibrateTap();
@@ -1006,6 +1142,8 @@ export default function App() {
     setShowMyAnalysis(false);
     setShowMemberTable(false);
     setShowQrModal(false);
+    setShowCallModal(false);
+    setActiveCall(null);
     setPickerTarget(null);
     setInspectMachine(null);
     setChatTargetUid('ALL');
@@ -1627,6 +1765,66 @@ export default function App() {
         </div>
       )}
 
+      {/* 現場コール発信モーダル */}
+      {showCallModal && joinedRoom && (
+        <div className="modal-overlay" onClick={() => setShowCallModal(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="row space-between mb-12">
+              <strong style={{ fontSize: '0.96rem', color: '#fbbf24' }}>📢 現場コール（全員バナー通知）</strong>
+              <button
+                className="btn-sm"
+                style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                onClick={() => setShowCallModal(false)}
+              >
+                閉じる
+              </button>
+            </div>
+            <div className="muted" style={{ fontSize: '0.74rem', marginBottom: '10px' }}>
+              全メンバーの画面上部に目立つバナーを表示します（15分で自動消去）。
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '10px' }}>
+              {FIELD_CALL_PRESETS.map((p, idx) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  style={{
+                    minHeight: '42px',
+                    justifyContent: 'flex-start',
+                    padding: '8px 12px',
+                    background:
+                      callPresetIdx === idx ? 'linear-gradient(180deg, #d97706, #b45309)' : '#0b1120',
+                    borderColor: callPresetIdx === idx ? '#fbbf24' : 'var(--border)',
+                  }}
+                  onClick={() => {
+                    vibrateTap();
+                    setCallPresetIdx(idx);
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <div className="mb-12">
+              <label className="label">ひとこと補足（任意）</label>
+              <input
+                type="text"
+                placeholder={FIELD_CALL_PRESETS[callPresetIdx]?.placeholder || '例：マイジャグ 811番'}
+                value={callNoteDraft}
+                onChange={(e) => setCallNoteDraft(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ background: 'linear-gradient(180deg, #f59e0b, #d97706)' }}
+              onClick={handleSendFieldCall}
+            >
+              📢 全員へコールを発信
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ヘッダー：日本語サブタイトル（小文字）＋ルームコード＋早見表＋QR招待 */}
       <header style={{ gap: '6px', alignItems: 'center' }}>
         <div style={{ minWidth: 0, flex: 1 }}>
@@ -1683,6 +1881,21 @@ export default function App() {
           </button>
           {joinedRoom && (
             <>
+              <button
+                className="btn-sm"
+                title="全員へ現場コールを発信"
+                style={{
+                  minWidth: '34px',
+                  padding: '6px 7px',
+                  background: 'linear-gradient(180deg, #f59e0b, #d97706)',
+                }}
+                onClick={() => {
+                  vibrateTap();
+                  setShowCallModal(true);
+                }}
+              >
+                📢
+              </button>
               <button
                 className="btn-sm"
                 style={{
@@ -1823,6 +2036,84 @@ export default function App() {
               </strong>
             </div>
           )}
+
+          {/* 現場コール受信バナー（15分で自動非表示） */}
+          {activeCall && nowMs - activeCall.createdAtMs < CALL_EXPIRE_MS && (() => {
+            const respEntries = Object.entries(activeCall.responses || {});
+            const goingNames = respEntries.filter(([, r]) => r.action === 'going').map(([, r]) => r.name);
+            const okNames = respEntries.filter(([, r]) => r.action === 'ok').map(([, r]) => r.name);
+            const myAction = activeCall.responses?.[uid]?.action;
+            return (
+              <div
+                className="island-bar"
+                style={{
+                  borderColor: '#f59e0b',
+                  background: 'rgba(245, 158, 11, 0.16)',
+                  marginBottom: '8px',
+                }}
+              >
+                <div className="row space-between" style={{ gap: '6px', marginBottom: '4px' }}>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#fde68a' }}>
+                    📢 {activeCall.label}
+                    <span style={{ fontSize: '0.72rem', fontWeight: 500, color: '#cbd5e1', marginLeft: '6px' }}>
+                      ({activeCall.fromName})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{ minHeight: '26px', padding: '2px 7px', fontSize: '0.68rem', flexShrink: 0 }}
+                    onClick={handleDismissFieldCall}
+                  >
+                    完了・閉じる
+                  </button>
+                </div>
+                {activeCall.note && (
+                  <div style={{ fontSize: '0.8rem', color: '#f8fafc', fontWeight: 700, marginBottom: '6px' }}>
+                    📝 {activeCall.note}
+                  </div>
+                )}
+                <div className="row space-between" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                  <div className="row" style={{ gap: '6px' }}>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      style={{
+                        minHeight: '32px',
+                        padding: '4px 10px',
+                        fontSize: '0.76rem',
+                        background: myAction === 'going' ? '#059669' : '#1e293b',
+                        borderColor: myAction === 'going' ? '#34d399' : undefined,
+                      }}
+                      onClick={() => handleRespondFieldCall('going')}
+                    >
+                      🙋 向かう {goingNames.length > 0 ? `(${goingNames.length})` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      style={{
+                        minHeight: '32px',
+                        padding: '4px 10px',
+                        fontSize: '0.76rem',
+                        background: myAction === 'ok' ? '#0284c7' : '#1e293b',
+                        borderColor: myAction === 'ok' ? '#38bdf8' : undefined,
+                      }}
+                      onClick={() => handleRespondFieldCall('ok')}
+                    >
+                      👍 了解 {okNames.length > 0 ? `(${okNames.length})` : ''}
+                    </button>
+                  </div>
+                  {(goingNames.length > 0 || okNames.length > 0) && (
+                    <div style={{ fontSize: '0.7rem', color: '#fde68a' }}>
+                      {goingNames.length > 0 && <span>🙋 {goingNames.join('・')} </span>}
+                      {okNames.length > 0 && <span>👍 {okNames.join('・')}</span>}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 上部固定3タブ（稼働 / 空き台 / チャット） */}
           <div className="tab-bar" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
@@ -2733,19 +3024,32 @@ export default function App() {
                               </div>
                             </div>
 
-                            <div style={{ fontSize: '0.78rem', color: '#e2e8f0', marginBottom: '6px' }}>
-                              <strong>{card.games}G</strong> /{' '}
+                            <div
+                              style={{
+                                fontSize: '1.08rem',
+                                fontWeight: 800,
+                                fontVariantNumeric: 'tabular-nums',
+                                color: '#f8fafc',
+                                marginBottom: '8px',
+                                lineHeight: 1.35,
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'baseline',
+                                gap: '8px',
+                              }}
+                            >
+                              <span>{card.games}G</span>
                               {card.isAT ? (
-                                <span style={{ color: '#fb7185', fontWeight: 700 }}>
+                                <span style={{ color: '#fb7185' }}>
                                   {card.hitLabel || '初当り'} {card.big}
                                 </span>
                               ) : (
-                                <>
-                                  <span style={{ color: '#fb7185', fontWeight: 700 }}>B{card.big}</span>{' '}
-                                  <span style={{ color: '#60a5fa', fontWeight: 700 }}>R{card.reg}</span>
-                                </>
-                              )}{' '}
-                              <span style={{ color: '#34d399', fontWeight: 700 }}>({card.probText})</span>
+                                <span>
+                                  <span style={{ color: '#fb7185' }}>B{card.big}</span>{' '}
+                                  <span style={{ color: '#60a5fa' }}>R{card.reg}</span>
+                                </span>
+                              )}
+                              <span style={{ color: '#34d399' }}>{card.probText}</span>
                             </div>
 
                             {(card.expectedPayout !== null || card.confirmMin >= 2) && (
@@ -2819,6 +3123,45 @@ export default function App() {
                             {msg.text && <div>{msg.text}</div>}
                           </div>
                         )}
+                        {/* 投稿タイプ別 1タップリアクション */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '4px',
+                            marginTop: '4px',
+                            justifyContent: isMine ? 'flex-end' : 'flex-start',
+                          }}
+                        >
+                          {(card ? CARD_REACTIONS : MSG_REACTIONS).map((r) => {
+                            const voters = msg.reactions?.[r.key] || {};
+                            const count = Object.values(voters).filter(Boolean).length;
+                            const active = Boolean(voters[uid]);
+                            return (
+                              <button
+                                key={r.key}
+                                type="button"
+                                onClick={() => handleToggleReaction(msg, r.key, Boolean(card))}
+                                style={{
+                                  minHeight: '24px',
+                                  padding: '2px 7px',
+                                  fontSize: '0.68rem',
+                                  borderRadius: '999px',
+                                  background: active ? 'rgba(56,189,248,0.22)' : 'rgba(15,23,42,0.85)',
+                                  border: active ? '1px solid #38bdf8' : '1px solid #334155',
+                                  color: active ? '#e0f2fe' : '#94a3b8',
+                                }}
+                              >
+                                {r.label}
+                                {count > 0 && (
+                                  <span style={{ marginLeft: '3px', fontWeight: 800, color: '#f8fafc' }}>
+                                    {count}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                         <div className="msg-time">{formatTime(msg.createdAt)}</div>
                       </div>
                     );

@@ -107,9 +107,12 @@ export default function VacantBoard({
   return (
     <div>
       <div className="row space-between mb-8">
-        <span className="muted" style={{ fontSize: '0.8rem' }}>
-          空き台ストック ({units.filter((u) => !u.claimedBy).length}件 空き / 全{units.length}件)
-        </span>
+        <div>
+          <strong style={{ fontSize: '0.92rem', color: '#38bdf8' }}>🎯 空き台情報</strong>
+          <span className="muted" style={{ fontSize: '0.74rem', marginLeft: '8px' }}>
+            ({units.filter((u) => !u.claimedBy).length}件 空き / 全{units.length}件)
+          </span>
+        </div>
         <button
           className="btn-sm"
           style={{
@@ -206,14 +209,14 @@ export default function VacantBoard({
           </div>
 
           <button type="submit" className="btn-primary">
-            空き台ボードへストック（全員へ通知）
+            空き台情報へ登録（全員へ通知）
           </button>
         </form>
       )}
 
       {sortedUnits.length === 0 ? (
         <div className="card muted" style={{ textAlign: 'center', padding: '24px 12px' }}>
-          まだ空き台候補はありません。良さそうな台を見つけたら「＋ 空き台を登録」からストックできます。
+          まだ空き台情報はありません。良さそうな台を見つけたら「＋ 空き台を登録」から共有できます。
         </div>
       ) : (
         sortedUnits.map((u) => {
@@ -242,32 +245,67 @@ export default function VacantBoard({
                       {u.store}
                     </span>
                   )}
-                  <strong>#{u.unitNo}</strong>
+                  <strong style={{ fontSize: '0.96rem' }}>#{u.unitNo}</strong>
                 </div>
                 <span className="muted" style={{ fontSize: '0.72rem' }}>
                   発見: {u.addedBy}
                 </span>
               </div>
 
-              <div style={{ fontSize: '0.84rem', fontWeight: 700, marginBottom: '6px' }}>
+              <div style={{ fontSize: '0.84rem', fontWeight: 700, marginBottom: '6px', color: '#cbd5e1' }}>
                 {u.machine}
               </div>
 
-              <div className="row space-between mb-8" style={{ fontSize: '0.8rem' }}>
-                <span>
-                  {u.games}G / {uIsAT ? `初当り${u.big}` : `B${u.big} R${u.reg}`}{' '}
-                  <strong style={{ color: '#34d399' }}>({probText})</strong>
-                </span>
-                {res && (
+              {/* 拡大されたメイン数値（G数・ボーナス・合算） */}
+              <div
+                style={{
+                  fontSize: '1.1rem',
+                  fontWeight: 800,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: '#f8fafc',
+                  marginBottom: '6px',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'baseline',
+                  gap: '8px',
+                }}
+              >
+                <span>{u.games}G</span>
+                {uIsAT ? (
+                  <span style={{ color: '#fb7185' }}>初当り {u.big}</span>
+                ) : (
                   <span>
-                    割{' '}
-                    <strong style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
-                      {res.expectedPayout.toFixed(1)}%
-                    </strong>{' '}
-                    / 4以上 <strong style={{ color: '#fbbf24' }}>{res.setting4PlusProb.toFixed(0)}%</strong>
+                    <span style={{ color: '#fb7185' }}>B{u.big}</span>{' '}
+                    <span style={{ color: '#60a5fa' }}>R{u.reg}</span>
                   </span>
                 )}
+                <span style={{ color: '#34d399' }}>{probText}</span>
               </div>
+
+              {res && (
+                <div
+                  className="mb-8"
+                  style={{
+                    fontSize: '0.76rem',
+                    color: '#cbd5e1',
+                    background: '#0b1120',
+                    padding: '5px 8px',
+                    borderRadius: '6px',
+                    display: 'flex',
+                    gap: '12px',
+                  }}
+                >
+                  <span>
+                    期待割{' '}
+                    <strong style={{ color: res.expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+                      {res.expectedPayout.toFixed(1)}%
+                    </strong>
+                  </span>
+                  <span>
+                    4以上 <strong style={{ color: '#fbbf24' }}>{res.setting4PlusProb.toFixed(0)}%</strong>
+                  </span>
+                </div>
+              )}
 
               {u.memo && (
                 <div style={{ fontSize: '0.76rem', color: '#cbd5e1', marginBottom: '8px', background: '#0b1120', padding: '6px 8px', borderRadius: '6px' }}>
