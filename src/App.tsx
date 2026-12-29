@@ -288,6 +288,7 @@ export default function App() {
   const [recentMachineNames, setRecentMachineNames] = useState<string[]>(() => loadRecentMachineNames());
   const [pickerTarget, setPickerTarget] = useState<'main' | 'browse' | null>(null);
   const [inspectMachine, setInspectMachine] = useState<GuideMachine | null>(null);
+  const [pendingMachine, setPendingMachine] = useState<GuideMachine | null>(null);
 
   // 共有メモ・連絡（ピン留め＋更新者・更新時刻）
   const [hallMemo, setHallMemo] = useState<string>('');
@@ -838,15 +839,69 @@ export default function App() {
   // 機種選択モーダルからの選択ハンドラ
   const handlePickMachine = (gm: GuideMachine) => {
     vibrateTap();
-    setRecentMachineNames(rememberRecentMachine(gm.name));
     if (pickerTarget === 'main') {
+      if (gm.name === machine) {
+        setPickerTarget(null);
+        return;
+      }
+      const curG = Math.max(0, Math.floor(Number(gamesInput) || 0));
+      const curB = Math.max(0, Math.floor(Number(bigInput) || 0));
+      const curR = isAT ? 0 : Math.max(0, Math.floor(Number(regInput) || 0));
+      const hasInputData =
+        Boolean(unitNo.trim()) ||
+        curG > 0 ||
+        curB > 0 ||
+        curR > 0 ||
+        confirmMin > 0 ||
+        Boolean(note.trim());
+
+      setPickerTarget(null);
+      if (hasInputData) {
+        setPendingMachine(gm);
+        return;
+      }
+      setRecentMachineNames(rememberRecentMachine(gm.name));
       setMachine(gm.name);
       setConfirmMin(0);
       syncMyStatus({ machine: gm.name, confirmMin: 0 });
-      setPickerTarget(null);
     } else if (pickerTarget === 'browse') {
+      setRecentMachineNames(rememberRecentMachine(gm.name));
       setInspectMachine(gm);
       setPickerTarget(null);
+    }
+  };
+
+  // 機種変更時の確認モーダル（3択）ハンドラ
+  const handleConfirmMachineChange = async (shouldReset: boolean) => {
+    if (!pendingMachine) return;
+    vibrateTap();
+    const nextName = pendingMachine.name;
+    setRecentMachineNames(rememberRecentMachine(nextName));
+    setPendingMachine(null);
+    setMachine(nextName);
+    if (shouldReset) {
+      setUnitNo('');
+      setGames(0);
+      setBig(0);
+      setReg(0);
+      setGamesInput('0');
+      setBigInput('0');
+      setRegInput('0');
+      setConfirmMin(0);
+      setNote('');
+      await syncMyStatus({
+        machine: nextName,
+        unitNo: '',
+        games: 0,
+        big: 0,
+        reg: 0,
+        confirmMin: 0,
+        note: '',
+      });
+      triggerToast(`🔄 リセットして「${nextName}」へ変更しました`);
+    } else {
+      await syncMyStatus({ machine: nextName });
+      triggerToast(`🎰 データを残して「${nextName}」へ変更しました`);
     }
   };
 
@@ -973,7 +1028,7 @@ export default function App() {
   };
 
   const handleRelocateReset = async () => {
-    if (!window.confirm('ヤメた台の最終結果をチャットに記録し、数値をリセットしますか？')) return;
+    if (!window.confirm('ヤメた台の最終結果をチャットに記録し、台番・数値・メモをリセットしますか？')) return;
     vibrateTap();
     if (games > 0) {
       const unitTag = unitNo ? `#${unitNo} ` : '';
@@ -992,6 +1047,7 @@ export default function App() {
         );
       }
     }
+    setUnitNo('');
     setGames(0);
     setBig(0);
     setReg(0);
@@ -1000,7 +1056,7 @@ export default function App() {
     setRegInput('0');
     setConfirmMin(0);
     setNote('');
-    await syncMyStatus({ games: 0, big: 0, reg: 0, confirmMin: 0, note: '' });
+    await syncMyStatus({ unitNo: '', games: 0, big: 0, reg: 0, confirmMin: 0, note: '' });
   };
 
   const handleCopySummary = async () => {
@@ -1151,6 +1207,7 @@ export default function App() {
     setActiveCall(null);
     setPickerTarget(null);
     setInspectMachine(null);
+    setPendingMachine(null);
     setChatTargetUid('ALL');
     setActiveTab('board');
     window.history.replaceState(null, '', window.location.pathname);
@@ -1676,6 +1733,69 @@ export default function App() {
           machine={inspectMachine}
           onClose={() => setInspectMachine(null)}
         />
+      )}
+
+      {/* 機種変更時のデータリセット確認モーダル（3択） */}
+      {pendingMachine && (
+        <div className="modal-overlay" onClick={() => setPendingMachine(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="row space-between mb-8">
+              <strong style={{ fontSize: '0.96rem', color: '#fbbf24' }}>🔄 機種変更の確認</strong>
+              <button
+                type="button"
+                className="btn-sm"
+                style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                onClick={() => setPendingMachine(null)}
+              >
+                閉じる
+              </button>
+            </div>
+            <div style={{ fontSize: '0.82rem', color: '#f1f5f9', lineHeight: 1.55, marginBottom: '8px' }}>
+              現在の台（<strong>{machine}{unitNo ? ` #${unitNo}` : ''}</strong>）に入力データがあります。<br />
+              <strong>「{pendingMachine.name}」</strong>へ変更する際、前の台のデータをどうしますか？
+            </div>
+            <div
+              className="muted mb-12"
+              style={{
+                fontSize: '0.72rem',
+                background: '#0b1120',
+                padding: '7px 9px',
+                borderRadius: '8px',
+                border: '1px solid var(--border)',
+              }}
+            >
+              ※リセット対象：台番・総回転数・ボーナス数・確定演出・ひとことメモ（稼働店舗と状態は維持され、チャットへの自動投稿は行いません）
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => handleConfirmMachineChange(true)}
+              >
+                🔄 リセットして機種変更
+              </button>
+              <button
+                type="button"
+                className="btn-sm"
+                style={{ minHeight: '42px', fontSize: '0.82rem', background: '#1e293b' }}
+                onClick={() => handleConfirmMachineChange(false)}
+              >
+                📋 データを残して機種変更
+              </button>
+              <button
+                type="button"
+                className="btn-sm"
+                style={{ minHeight: '40px', fontSize: '0.8rem', background: 'transparent', color: '#94a3b8' }}
+                onClick={() => {
+                  vibrateTap();
+                  setPendingMachine(null);
+                }}
+              >
+                キャンセル
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 写真拡大ライトボックス */}
