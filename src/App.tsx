@@ -758,9 +758,13 @@ export default function App() {
   };
 
   const commitStatsInputs = async () => {
-    const nextG = Math.max(0, Math.floor(Number(gamesInput) || 0));
-    const nextB = Math.max(0, Math.floor(Number(bigInput) || 0));
-    const nextR = isAT ? 0 : Math.max(0, Math.floor(Number(regInput) || 0));
+    const nextG = gamesInput.trim() === '' ? games : Math.max(0, Math.floor(Number(gamesInput) || 0));
+    const nextB = bigInput.trim() === '' ? big : Math.max(0, Math.floor(Number(bigInput) || 0));
+    const nextR = isAT
+      ? 0
+      : regInput.trim() === ''
+        ? reg
+        : Math.max(0, Math.floor(Number(regInput) || 0));
     setGames(nextG);
     setBig(nextB);
     setReg(nextR);
@@ -844,9 +848,13 @@ export default function App() {
         setPickerTarget(null);
         return;
       }
-      const curG = Math.max(0, Math.floor(Number(gamesInput) || 0));
-      const curB = Math.max(0, Math.floor(Number(bigInput) || 0));
-      const curR = isAT ? 0 : Math.max(0, Math.floor(Number(regInput) || 0));
+      const curG = gamesInput.trim() === '' ? games : Math.max(0, Math.floor(Number(gamesInput) || 0));
+      const curB = bigInput.trim() === '' ? big : Math.max(0, Math.floor(Number(bigInput) || 0));
+      const curR = isAT
+        ? 0
+        : regInput.trim() === ''
+          ? reg
+          : Math.max(0, Math.floor(Number(regInput) || 0));
       const hasInputData =
         Boolean(unitNo.trim()) ||
         curG > 0 ||
@@ -908,9 +916,13 @@ export default function App() {
   // 自分の現在の状況から戦況カードをチャットへ投稿
   const handleShareMyBattleCard = async () => {
     vibrateTap();
-    const curG = Math.max(0, Math.floor(Number(gamesInput) || 0));
-    const curB = Math.max(0, Math.floor(Number(bigInput) || 0));
-    const curR = isAT ? 0 : Math.max(0, Math.floor(Number(regInput) || 0));
+    const curG = gamesInput.trim() === '' ? games : Math.max(0, Math.floor(Number(gamesInput) || 0));
+    const curB = bigInput.trim() === '' ? big : Math.max(0, Math.floor(Number(bigInput) || 0));
+    const curR = isAT
+      ? 0
+      : regInput.trim() === ''
+        ? reg
+        : Math.max(0, Math.floor(Number(regInput) || 0));
     if (curG <= 0) {
       triggerToast('総回転数を入力してから共有してください');
       return;
@@ -1264,9 +1276,13 @@ export default function App() {
   })();
 
   // 自分の台のリアルタイム推定（入力中の値から即計算）
-  const liveG = Math.max(0, Math.floor(Number(gamesInput) || 0));
-  const liveB = Math.max(0, Math.floor(Number(bigInput) || 0));
-  const liveR = isAT ? 0 : Math.max(0, Math.floor(Number(regInput) || 0));
+  const liveG = gamesInput.trim() === '' ? games : Math.max(0, Math.floor(Number(gamesInput) || 0));
+  const liveB = bigInput.trim() === '' ? big : Math.max(0, Math.floor(Number(bigInput) || 0));
+  const liveR = isAT
+    ? 0
+    : regInput.trim() === ''
+      ? reg
+      : Math.max(0, Math.floor(Number(regInput) || 0));
   const myAllowed = currentSpec ? getAllowedSettings(currentSpec.settings, confirmMin) : undefined;
   const myEstimate =
     currentSpec && liveG > 0
@@ -2862,20 +2878,26 @@ export default function App() {
                     <div style={{ flex: 1 }}>
                       <label className="label">{isAT ? '通常G数' : '総回転数'}</label>
                       <input
-                        type="number"
+                        type="text"
                         inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder={String(games)}
                         value={gamesInput}
-                        onChange={(e) => setGamesInput(e.target.value)}
+                        onFocus={() => setGamesInput('')}
+                        onChange={(e) => setGamesInput(e.target.value.replace(/[^0-9]/g, ''))}
                         onBlur={commitStatsInputs}
                       />
                     </div>
                     <div style={{ flex: 1 }}>
                       <label className="label">{isAT ? currentSpec?.hitLabel || '初当り' : 'BIG'}</label>
                       <input
-                        type="number"
+                        type="text"
                         inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder={String(big)}
                         value={bigInput}
-                        onChange={(e) => setBigInput(e.target.value)}
+                        onFocus={() => setBigInput('')}
+                        onChange={(e) => setBigInput(e.target.value.replace(/[^0-9]/g, ''))}
                         onBlur={commitStatsInputs}
                       />
                     </div>
@@ -2883,10 +2905,13 @@ export default function App() {
                       <div style={{ flex: 1 }}>
                         <label className="label">REG</label>
                         <input
-                          type="number"
+                          type="text"
                           inputMode="numeric"
+                          pattern="[0-9]*"
+                          placeholder={String(reg)}
                           value={regInput}
-                          onChange={(e) => setRegInput(e.target.value)}
+                          onFocus={() => setRegInput('')}
+                          onChange={(e) => setRegInput(e.target.value.replace(/[^0-9]/g, ''))}
                           onBlur={commitStatsInputs}
                         />
                       </div>

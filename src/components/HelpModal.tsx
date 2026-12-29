@@ -62,6 +62,13 @@ const GUIDE_SECTIONS = [
 
 const VERSION_HISTORY = [
   {
+    ver: 'v2.1.3',
+    date: '2026-12-29',
+    items: [
+      '総回転数・BIG（初当り）・REGの入力欄をタップ時に一時クリアし、元の数値を薄いプレースホルダー表示する方式へ改善（未入力で離れると元の数値へ自動復元）',
+    ],
+  },
+  {
     ver: 'v2.1.2',
     date: '2026-12-29',
     items: [
