@@ -3470,6 +3470,10 @@ export default function App() {
               currentBig={liveB}
               currentReg={liveR}
               isAT={isAT}
+              probText={myProbText}
+              expectedPayout={myEstimate ? myEstimate.expectedPayout : null}
+              signalLabel={mySignal ? mySignal.label : null}
+              signalColor={mySignal ? mySignal.color : null}
               playStatus={status}
               breakStart={breakStart}
               breakMins={breakMins}

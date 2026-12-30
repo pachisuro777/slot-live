@@ -30,6 +30,10 @@ interface SupportTabProps {
   currentBig: number;
   currentReg: number;
   isAT: boolean;
+  probText: string;
+  expectedPayout: number | null;
+  signalLabel: string | null;
+  signalColor: string | null;
   playStatus: 'playing' | 'break' | 'done';
   breakStart: string;
   breakMins: number;
@@ -56,6 +60,10 @@ export default function SupportTab({
   currentBig,
   currentReg,
   isAT,
+  probText,
+  expectedPayout,
+  signalLabel,
+  signalColor,
   playStatus,
   breakStart,
   breakMins,
@@ -255,6 +263,64 @@ export default function SupportTab({
   const breakReturnHHMM = playStatus === 'break' && breakStart ? calcBreakReturnHHMM(breakStart, breakMins) : '';
   const breakDiffMin = breakReturnHHMM ? calcMinutesUntil(breakReturnHHMM, now) : null;
 
+  // === コクピット拡張指標（v2.6.0） ===
+  // ① 実測機械割（%）
+  const actualPayoutPct =
+    currentGames > 0 ? ((currentGames * 3 + diffMedals) / (currentGames * 3)) * 100 : null;
+  // ③ 本日トータル収支（台移動履歴＋現在台）
+  const historyProfitYen = unitHistory.reduce((s, h) => s + (h.recoverYen - h.investYen), 0);
+  const todayTotalProfitYen = historyProfitYen + profitYen;
+  // ⑤ 実測ベース平均 & 汎用カウンター1枠目
+  const avgRealBase =
+    baseSamples.length > 0
+      ? baseSamples.reduce((s, x) => s + x.deltaG, 0) / baseSamples.length
+      : null;
+  const firstCounter = counters[0];
+  const firstCounterProb =
+    denomGames > 0 && firstCounter && firstCounter.count > 0
+      ? `1/${(denomGames / firstCounter.count).toFixed(1)}`
+      : '---';
+
+  // ④ ライブ・アラート帯（条件該当時のみ点灯）
+  const liveAlerts: { level: 'danger' | 'warn'; text: string; target: SupportToolId }[] = [];
+  if (budgetAlertLevel === 'danger') {
+    liveAlerts.push({
+      level: 'danger',
+      text: `🚨 軍資金上限（¥${budgetLimitYen.toLocaleString()}）到達`,
+      target: 'balance',
+    });
+  } else if (budgetAlertLevel === 'warn') {
+    liveAlerts.push({
+      level: 'warn',
+      text: `⚠️ 軍資金 ${Math.round(budgetRatio * 100)}%到達（上限 ¥${budgetLimitYen.toLocaleString()}）`,
+      target: 'balance',
+    });
+  }
+  if (playStatus === 'break' && breakDiffMin !== null && breakDiffMin <= 5) {
+    liveAlerts.push({
+      level: breakDiffMin <= 0 ? 'danger' : 'warn',
+      text:
+        breakDiffMin <= 0
+          ? `☕ 休憩戻り時刻（${breakReturnHHMM}）を超過`
+          : `☕ 休憩戻りまであと ${breakDiffMin}分（${breakReturnHHMM}）`,
+      target: 'time',
+    });
+  }
+  if (closeDiffMin !== null && closeDiffMin > 0 && closeDiffMin <= 60) {
+    liveAlerts.push({
+      level: closeDiffMin <= 30 ? 'danger' : 'warn',
+      text: `⏰ 閉店まで残り ${closeDiffMin}分（取り切り注意）`,
+      target: 'time',
+    });
+  }
+  if (cTgt > 0 && remainG > 0 && remainG <= 200) {
+    liveAlerts.push({
+      level: 'warn',
+      text: `🎯 天井まで残り ${remainG}G（約${Math.ceil(needYen / 1000)}k）`,
+      target: 'ceiling',
+    });
+  }
+
   // 当日サマリーコピー（台移動履歴＋スロメモ込み）
   const handleCopyDaySummary = async () => {
     onVibrate();
@@ -336,6 +402,88 @@ export default function SupportTab({
         </button>
       </div>
 
+      {/* ④ ライブ・アラート帯（条件該当時のみ自動点灯） */}
+      {liveAlerts.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '6px' }}>
+          {liveAlerts.map((al, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => {
+                onVibrate();
+                setActiveTool(al.target);
+              }}
+              style={{
+                width: '100%',
+                minHeight: '28px',
+                padding: '4px 9px',
+                borderRadius: '7px',
+                justifyContent: 'space-between',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                background:
+                  al.level === 'danger' ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.18)',
+                border:
+                  al.level === 'danger'
+                    ? '1px solid rgba(239, 68, 68, 0.65)'
+                    : '1px solid rgba(245, 158, 11, 0.6)',
+                color: al.level === 'danger' ? '#fca5a5' : '#fde68a',
+              }}
+            >
+              <span>{al.text}</span>
+              <span style={{ fontSize: '0.64rem', opacity: 0.85 }}>確認 ▶</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* ② 現在台のミニステータス行（機種・G数・合算・期待割・判定） */}
+      <div
+        style={{
+          background: '#0b1120',
+          border: '1px solid var(--border)',
+          borderRadius: '8px',
+          padding: '6px 9px',
+          marginBottom: '6px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '6px',
+          fontSize: '0.72rem',
+          fontVariantNumeric: 'tabular-nums',
+        }}
+      >
+        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 700, color: '#e2e8f0' }}>
+          {machine}
+          {unitNo ? <span style={{ color: '#38bdf8', marginLeft: '4px' }}>#{unitNo}</span> : null}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+          <span style={{ color: '#cbd5e1' }}>
+            {currentGames}G <strong style={{ color: '#34d399' }}>{probText}</strong>
+          </span>
+          {expectedPayout !== null && (
+            <span style={{ fontWeight: 800, color: expectedPayout >= 100 ? '#34d399' : '#f87171' }}>
+              割{expectedPayout.toFixed(1)}%
+            </span>
+          )}
+          {signalLabel && (
+            <span
+              style={{
+                fontSize: '0.62rem',
+                fontWeight: 800,
+                padding: '1px 5px',
+                borderRadius: '4px',
+                background: 'rgba(15,23,42,0.9)',
+                border: `1px solid ${signalColor || '#38bdf8'}`,
+                color: signalColor || '#38bdf8',
+              }}
+            >
+              {signalLabel}
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* === 上段：常設コクピット（4パネル：タップで対応モーダルを直接起動） === */}
       <div
         style={{
@@ -346,7 +494,7 @@ export default function SupportTab({
           fontVariantNumeric: 'tabular-nums',
         }}
       >
-        {/* パネル1：実収支＆軍資金 */}
+        {/* パネル1：実収支 ＆ 本日トータル ＆ 差枚 */}
         <button
           type="button"
           onClick={() => {
@@ -359,7 +507,7 @@ export default function SupportTab({
             alignItems: 'flex-start',
             textAlign: 'left',
             padding: '8px 9px',
-            minHeight: '74px',
+            minHeight: '82px',
             borderRadius: '10px',
             background: '#0f172a',
             border:
@@ -370,23 +518,27 @@ export default function SupportTab({
                   : '1px solid var(--border)',
           }}
         >
-          <div style={{ fontSize: '0.66rem', color: '#94a3b8', width: '100%', display: 'flex', justifyContent: 'space-between' }}>
-            <span>💴 実収支</span>
-            {budgetAlertLevel !== 'none' && (
-              <span style={{ color: budgetAlertLevel === 'danger' ? '#f87171' : '#fbbf24', fontWeight: 800 }}>
-                {budgetAlertLevel === 'danger' ? '🚨上限' : '⚠️80%+'}
-              </span>
-            )}
+          <div style={{ fontSize: '0.64rem', color: '#94a3b8', width: '100%', display: 'flex', justifyContent: 'space-between' }}>
+            <span>💴 実収支 / 差枚</span>
+            <span style={{ color: diffMedals >= 0 ? '#34d399' : '#f87171', fontWeight: 700 }}>
+              {diffMedals >= 0 ? `+${diffMedals}` : diffMedals}枚
+            </span>
           </div>
           <div style={{ fontSize: '1.08rem', fontWeight: 900, color: profitYen >= 0 ? '#34d399' : '#f87171', marginTop: '2px' }}>
             {profitYen >= 0 ? `+¥${profitYen.toLocaleString()}` : `-¥${Math.abs(profitYen).toLocaleString()}`}
           </div>
-          <div style={{ fontSize: '0.64rem', color: '#cbd5e1', marginTop: '2px' }}>
-            現金 ¥{totalInvestYen.toLocaleString()} {replayMedals > 0 ? `/ 貯${replayMedals}` : ''}
-          </div>
+          {unitHistory.length > 0 ? (
+            <div style={{ fontSize: '0.64rem', color: todayTotalProfitYen >= 0 ? '#34d399' : '#fca5a5', fontWeight: 700, marginTop: '2px' }}>
+              本日計: {todayTotalProfitYen >= 0 ? `+¥${todayTotalProfitYen.toLocaleString()}` : `-¥${Math.abs(todayTotalProfitYen).toLocaleString()}`}
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.64rem', color: '#cbd5e1', marginTop: '2px' }}>
+              現金 ¥{totalInvestYen.toLocaleString()} {replayMedals > 0 ? `/ 貯${replayMedals}` : ''}
+            </div>
+          )}
         </button>
 
-        {/* パネル2：持ちメダル＆端数換金 */}
+        {/* パネル2：持ちメダル ＆ 実測機械割 ＆ 損益分岐 */}
         <button
           type="button"
           onClick={() => {
@@ -399,16 +551,23 @@ export default function SupportTab({
             alignItems: 'flex-start',
             textAlign: 'left',
             padding: '8px 9px',
-            minHeight: '74px',
+            minHeight: '82px',
             borderRadius: '10px',
             background: '#0f172a',
             border: '1px solid var(--border)',
           }}
         >
-          <div style={{ fontSize: '0.66rem', color: '#94a3b8' }}>🪙 持ちメダル / 分岐</div>
-          <div style={{ fontSize: '1.06rem', fontWeight: 900, color: '#f8fafc', marginTop: '2px' }}>
+          <div style={{ fontSize: '0.64rem', color: '#94a3b8', width: '100%', display: 'flex', justifyContent: 'space-between' }}>
+            <span>🪙 持ちメダル</span>
+            {actualPayoutPct !== null && (
+              <span style={{ color: actualPayoutPct >= 100 ? '#34d399' : '#f87171', fontWeight: 800 }}>
+                実測{actualPayoutPct.toFixed(1)}%
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: '1.04rem', fontWeight: 900, color: '#f8fafc', marginTop: '2px' }}>
             {medals.toLocaleString()}枚
-            <span style={{ fontSize: '0.68rem', color: '#38bdf8', fontWeight: 700, marginLeft: '5px' }}>
+            <span style={{ fontSize: '0.66rem', color: '#38bdf8', fontWeight: 700, marginLeft: '4px' }}>
               (¥{exchangeableYen.toLocaleString()})
             </span>
           </div>
@@ -434,16 +593,16 @@ export default function SupportTab({
             alignItems: 'flex-start',
             textAlign: 'left',
             padding: '8px 9px',
-            minHeight: '70px',
+            minHeight: '78px',
             borderRadius: '10px',
             background: playStatus === 'break' ? 'rgba(245,158,11,0.12)' : '#0f172a',
             border: playStatus === 'break' ? '1px solid rgba(245,158,11,0.6)' : '1px solid var(--border)',
           }}
         >
-          <div style={{ fontSize: '0.66rem', color: playStatus === 'break' ? '#fde68a' : '#94a3b8' }}>
+          <div style={{ fontSize: '0.64rem', color: playStatus === 'break' ? '#fde68a' : '#94a3b8' }}>
             {playStatus === 'break' ? '☕ 休憩戻り予定' : `⏰ 閉店(${closeTime})まで`}
           </div>
-          <div style={{ fontSize: '0.96rem', fontWeight: 900, color: '#f8fafc', marginTop: '2px' }}>
+          <div style={{ fontSize: '0.94rem', fontWeight: 900, color: '#f8fafc', marginTop: '2px' }}>
             {playStatus === 'break' && breakReturnHHMM
               ? `${breakReturnHHMM} (${breakDiffMin !== null && breakDiffMin > 0 ? `残${breakDiffMin}分` : '超過'})`
               : closeRemainText}
@@ -453,47 +612,99 @@ export default function SupportTab({
           </div>
         </button>
 
-        {/* パネル4：機種タイプ別モニター（Aタイプ / AT機 自動切替） */}
-        <button
-          type="button"
+        {/* パネル4：機種タイプ別モニター ＋ カウンター1枠目(+1)＆実測ベース */}
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => {
             onVibrate();
             setActiveTool(isAT ? 'smartAt' : 'grape');
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onVibrate();
+              setActiveTool(isAT ? 'smartAt' : 'grape');
+            }
+          }}
           style={{
             display: 'flex',
             flexDirection: 'column',
-            alignItems: 'flex-start',
+            justifyContent: 'space-between',
             textAlign: 'left',
-            padding: '8px 9px',
-            minHeight: '70px',
+            padding: '7px 9px',
+            minHeight: '78px',
             borderRadius: '10px',
             background: '#0f172a',
             border: '1px solid var(--border)',
+            cursor: 'pointer',
           }}
         >
           {isAT ? (
-            <>
-              <div style={{ fontSize: '0.66rem', color: '#fb7185' }}>⚡ ATモニター</div>
-              <div style={{ fontSize: '0.96rem', fontWeight: 900, color: '#f8fafc', marginTop: '2px' }}>
+            <div>
+              <div style={{ fontSize: '0.64rem', color: '#fb7185', display: 'flex', justifyContent: 'space-between' }}>
+                <span>⚡ ATモニター</span>
+                {avgRealBase !== null && (
+                  <span style={{ color: '#38bdf8', fontWeight: 700 }}>{avgRealBase.toFixed(1)}G/k</span>
+                )}
+              </div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 900, color: '#f8fafc', marginTop: '1px' }}>
                 {throughCount}スルー / {atGapGames}G
               </div>
-              <div style={{ fontSize: '0.64rem', color: '#fbbf24', marginTop: '2px' }}>
-                ツラヌキ残 約{toTsuranuki.toLocaleString()}枚
-              </div>
-            </>
+            </div>
           ) : (
-            <>
-              <div style={{ fontSize: '0.66rem', color: '#a78bfa' }}>🍇 ぶどう逆算(A)</div>
-              <div style={{ fontSize: '0.98rem', fontWeight: 900, color: '#f8fafc', marginTop: '2px' }}>
+            <div>
+              <div style={{ fontSize: '0.64rem', color: '#a78bfa', display: 'flex', justifyContent: 'space-between' }}>
+                <span>🍇 ぶどう逆算</span>
+                <span style={{ color: '#38bdf8', fontWeight: 700 }}>
+                  {avgRealBase !== null ? `${avgRealBase.toFixed(1)}G/k` : estBaseText}
+                </span>
+              </div>
+              <div style={{ fontSize: '0.92rem', fontWeight: 900, color: '#f8fafc', marginTop: '1px' }}>
                 {grapeProbText}
               </div>
-              <div style={{ fontSize: '0.64rem', color: '#38bdf8', marginTop: '2px' }}>
-                ベース {estBaseText}
-              </div>
-            </>
+            </div>
           )}
-        </button>
+
+          {/* 汎用カウンター1枠目 クイック表示＆+1ボタン */}
+          {firstCounter && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '4px',
+                marginTop: '4px',
+                paddingTop: '4px',
+                borderTop: '1px solid #1e293b',
+              }}
+            >
+              <span style={{ fontSize: '0.62rem', color: '#cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {firstCounter.label}: <strong>{firstCounter.count}</strong> ({firstCounterProb})
+              </span>
+              <button
+                type="button"
+                className="btn-sm"
+                style={{
+                  minHeight: '22px',
+                  minWidth: '30px',
+                  padding: '0 6px',
+                  fontSize: '0.68rem',
+                  background: 'linear-gradient(180deg, #0ea5e9, #0284c7)',
+                  flexShrink: 0,
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onVibrate();
+                  const next = counters.map((x, i) => (i === 0 ? { ...x, count: x.count + 1 } : x));
+                  updateCounters(next);
+                }}
+              >
+                +1
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* コクピット直下：1行クイック操作バー */}
