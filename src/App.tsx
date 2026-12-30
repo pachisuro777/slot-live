@@ -3451,13 +3451,15 @@ export default function App() {
                 </div>
               </div>
 
-              <button
-                className="btn-sm"
-                style={{ width: '100%', marginTop: '4px', background: '#1e293b' }}
-                onClick={handleCopySummary}
-              >
-                {summaryCopied ? '✅ 本日のまとめをコピーしました' : '📋 本日の稼働まとめをコピー'}
-              </button>
+              {isRoomCreator && (
+                <button
+                  className="btn-sm"
+                  style={{ width: '100%', marginTop: '4px', background: '#1e293b' }}
+                  onClick={handleCopySummary}
+                >
+                  {summaryCopied ? '✅ 本日のまとめをコピーしました' : '📋 本日の稼働まとめをコピー（開設者限定）'}
+                </button>
+              )}
             </>
           ) : activeTab === 'support' ? (
             <SupportTab
