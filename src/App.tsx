@@ -2020,9 +2020,12 @@ export default function App() {
                 <button
                   type="button"
                   style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
                     width: '100%',
                     minHeight: '42px',
-                    justifyContent: 'space-between',
                     textAlign: 'left',
                   }}
                   onClick={() => {
@@ -2030,10 +2033,10 @@ export default function App() {
                     setPickerTarget('vacant');
                   }}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                     {vacMachine}
                   </span>
-                  <span style={{ fontSize: '0.72rem', color: '#38bdf8', flexShrink: 0 }}>機種選択 ▼</span>
+                  <span style={{ fontSize: '0.72rem', color: '#38bdf8', flexShrink: 0, marginLeft: 'auto', whiteSpace: 'nowrap' }}>機種選択 ▼</span>
                 </button>
               </div>
 
@@ -3109,9 +3112,13 @@ export default function App() {
                       <button
                         type="button"
                         style={{
-                          flex: 1,
-                          minHeight: '42px',
+                          display: 'flex',
+                          alignItems: 'center',
                           justifyContent: 'space-between',
+                          gap: '8px',
+                          flex: 1,
+                          minWidth: 0,
+                          minHeight: '42px',
                           textAlign: 'left',
                           overflow: 'hidden',
                         }}
@@ -3120,10 +3127,10 @@ export default function App() {
                           setPickerTarget('main');
                         }}
                       >
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                           {machine}
                         </span>
-                        <span style={{ fontSize: '0.72rem', color: '#38bdf8', flexShrink: 0 }}>機種選択 ▼</span>
+                        <span style={{ fontSize: '0.72rem', color: '#38bdf8', flexShrink: 0, marginLeft: 'auto', whiteSpace: 'nowrap' }}>機種選択 ▼</span>
                       </button>
                       {currentGuide && (
                         <button
