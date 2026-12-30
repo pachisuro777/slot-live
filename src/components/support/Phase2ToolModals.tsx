@@ -5,6 +5,7 @@ import {
   safeSetItem,
   type BaseSample,
   type HitLogEntry,
+  type PersonalMemoLog,
   type SupportToolId,
 } from './types';
 
@@ -33,9 +34,14 @@ interface Phase2ToolModalsProps {
   // Hit Log state
   hitLogs: HitLogEntry[];
   saveHitLogs: (next: HitLogEntry[]) => void;
+
+  // Slot Memo state
+  memoLogs: PersonalMemoLog[];
+  saveMemoLogs: (next: PersonalMemoLog[]) => void;
 }
 
-const PHASE2_IDS: SupportToolId[] = ['realBase', 'evHourly', 'gapCalc', 'hitLog'];
+const PHASE2_IDS: SupportToolId[] = ['realBase', 'evHourly', 'gapCalc', 'hitLog', 'slotMemo'];
+const QUICK_MEMO_TAGS = ['示唆確認', '天井到達', 'ハマり', 'ヤメ時検討', '挙動良好', '移動検討'];
 
 export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
   const { activeTool, onClose, onVibrate, onToast, prevValRef } = props;
@@ -47,6 +53,7 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
   const [hitGames, setHitGames] = useState<string>('');
   const [hitKind, setHitKind] = useState<'BIG' | 'REG' | 'AT' | 'CZ'>('BIG');
   const [hitMemo, setHitMemo] = useState<string>('');
+  const [memoDraft, setMemoDraft] = useState<string>('');
 
   // EV & Hourly draft
   const [evYenInput, setEvYenInput] = useState<string>(() => localStorage.getItem('sl_p2_ev_yen') || '2500');
@@ -58,13 +65,15 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
 
   if (!activeTool || !PHASE2_IDS.includes(activeTool)) return null;
 
-  const titleMap: Record<'realBase' | 'evHourly' | 'gapCalc' | 'hitLog', { title: string; color: string }> = {
+  type Phase2ToolId = 'realBase' | 'evHourly' | 'gapCalc' | 'hitLog' | 'slotMemo';
+  const titleMap: Record<Phase2ToolId, { title: string; color: string }> = {
     realBase: { title: '📏 実測ベース（1k回転数）メモ', color: '#38bdf8' },
     evHourly: { title: '⏱ 期待値・時給簡易チェッカー', color: '#f59e0b' },
     gapCalc: { title: '⚖️ 持ち玉 vs 現金ギャップ計算', color: '#f472b6' },
     hitLog: { title: '🎰 初当り履歴ミニログ', color: '#2dd4bf' },
+    slotMemo: { title: '📝 時刻付きスロメモ（非共有）', color: '#38bdf8' },
   };
-  const headerMeta = titleMap[activeTool as 'realBase' | 'evHourly' | 'gapCalc' | 'hitLog'];
+  const headerMeta = titleMap[activeTool as Phase2ToolId];
 
   // --- 実測ベース計算 ---
   const lastRecordedG =
@@ -642,6 +651,128 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
             <div className="muted" style={{ fontSize: '0.66rem', marginTop: '6px' }}>
               ※持ち玉移動ができる環境では、持ち玉を流さず移動することで上記のギャップ損失を回避できます。
             </div>
+          </div>
+        )}
+
+        {/* 時刻付きスロメモ（投資欄を分離し軽量化） */}
+        {activeTool === 'slotMemo' && (
+          <div>
+            <div className="row space-between mb-8">
+              <span className="label" style={{ margin: 0 }}>🕒 クイックタグ（1タップで時刻付き記録）</span>
+              {props.memoLogs.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-sm"
+                  style={{ minHeight: '24px', padding: '1px 7px', fontSize: '0.68rem', background: '#334155' }}
+                  onClick={() => {
+                    if (!window.confirm('時刻付きメモをすべて消去しますか？')) return;
+                    onVibrate();
+                    props.saveMemoLogs([]);
+                  }}
+                >
+                  全クリア
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '5px', marginBottom: '8px' }}>
+              {QUICK_MEMO_TAGS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="btn-sm"
+                  style={{ minHeight: '34px', fontSize: '0.74rem', background: '#1e293b' }}
+                  onClick={() => {
+                    onVibrate();
+                    const item: PersonalMemoLog = {
+                      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                      time: getNowHHMM(),
+                      text: tag,
+                    };
+                    props.saveMemoLogs([item, ...props.memoLogs].slice(0, 50));
+                  }}
+                >
+                  ＋ {tag}
+                </button>
+              ))}
+            </div>
+
+            <form
+              className="row mb-12"
+              style={{ gap: '6px' }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = memoDraft.trim();
+                if (!trimmed) return;
+                onVibrate();
+                const item: PersonalMemoLog = {
+                  id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  time: getNowHHMM(),
+                  text: trimmed,
+                };
+                props.saveMemoLogs([item, ...props.memoLogs].slice(0, 50));
+                setMemoDraft('');
+              }}
+            >
+              <input
+                type="text"
+                placeholder="自由メモ（例：終了画面デフォルト×3）"
+                value={memoDraft}
+                onChange={(e) => setMemoDraft(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn-sm"
+                style={{
+                  minHeight: '42px',
+                  padding: '6px 12px',
+                  background: 'linear-gradient(180deg, #10b981, #059669)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                記録
+              </button>
+            </form>
+
+            {props.memoLogs.length === 0 ? (
+              <div className="muted" style={{ textAlign: 'center', padding: '14px 8px', fontSize: '0.74rem' }}>
+                まだメモはありません。記録した内容は「📋 コピー」の当日サマリーにも自動出力されます。
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                {props.memoLogs.map((l) => (
+                  <div
+                    key={l.id}
+                    className="row space-between"
+                    style={{
+                      background: '#0b1120',
+                      border: '1px solid #1e293b',
+                      borderRadius: '8px',
+                      padding: '6px 9px',
+                      gap: '8px',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.78rem', color: '#f1f5f9', wordBreak: 'break-word', flex: 1 }}>
+                      <span style={{ color: '#38bdf8', fontWeight: 700, marginRight: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                        [{l.time}]
+                      </span>
+                      {l.text}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      style={{ minHeight: '24px', minWidth: '24px', padding: '0 6px', fontSize: '0.7rem', background: 'transparent', color: '#94a3b8' }}
+                      onClick={() => {
+                        onVibrate();
+                        props.saveMemoLogs(props.memoLogs.filter((x) => x.id !== l.id));
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

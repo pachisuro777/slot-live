@@ -15,6 +15,7 @@ import {
   type BaseSample,
   type ChecklistItem,
   type HitLogEntry,
+  type PersonalMemoLog,
   type CounterSlot,
   type SupportToolId,
   type UnitHistoryEntry,
@@ -39,6 +40,7 @@ interface SupportTabProps {
   breakMins: number;
   onVibrate: () => void;
   onToast: (msg: string) => void;
+  onOpenMyAnalysis: () => void;
 }
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -69,6 +71,7 @@ export default function SupportTab({
   breakMins,
   onVibrate,
   onToast,
+  onOpenMyAnalysis,
 }: SupportTabProps) {
   const prevValRef = useRef<Record<string, string>>({});
 
@@ -134,6 +137,9 @@ export default function SupportTab({
   const [hitLogs, setHitLogs] = useState<HitLogEntry[]>(() =>
     loadJson<HitLogEntry[]>('sl_support_hit_logs', [])
   );
+  const [memoLogs, setMemoLogs] = useState<PersonalMemoLog[]>(() =>
+    loadJson<PersonalMemoLog[]>('sl_personal_memo_logs', [])
+  );
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 30000);
@@ -195,6 +201,15 @@ export default function SupportTab({
     setHitLogs(next);
     try {
       safeSetItem('sl_support_hit_logs', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const saveMemoLogs = (next: PersonalMemoLog[]) => {
+    setMemoLogs(next);
+    try {
+      safeSetItem('sl_personal_memo_logs', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -330,7 +345,7 @@ export default function SupportTab({
       ? `${currentGames}G / 初当り ${currentBig}`
       : `${currentGames}G / B${currentBig} R${currentReg}`;
 
-    const memoLogs = loadJson<{ time?: string; text?: string }[]>('sl_personal_memo_logs', []);
+    // memoLogs は state を直接参照
     const lines = [
       `【実戦サマリー】${today}`,
       `店舗: ${store || '未設定'}`,
@@ -437,11 +452,18 @@ export default function SupportTab({
         </div>
       )}
 
-      {/* ② 現在台のミニステータス行（機種・G数・合算・期待割・判定） */}
-      <div
+      {/* ② 現在台のミニステータス行（タップで自分の詳細分析モーダルを開く） */}
+      <button
+        type="button"
+        onClick={() => {
+          onVibrate();
+          onOpenMyAnalysis();
+        }}
         style={{
+          width: '100%',
+          minHeight: '36px',
           background: '#0b1120',
-          border: '1px solid var(--border)',
+          border: '1px solid rgba(56, 189, 248, 0.45)',
           borderRadius: '8px',
           padding: '6px 9px',
           marginBottom: '6px',
@@ -451,13 +473,14 @@ export default function SupportTab({
           gap: '6px',
           fontSize: '0.72rem',
           fontVariantNumeric: 'tabular-nums',
+          textAlign: 'left',
         }}
       >
         <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 700, color: '#e2e8f0' }}>
           {machine}
           {unitNo ? <span style={{ color: '#38bdf8', marginLeft: '4px' }}>#{unitNo}</span> : null}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
           <span style={{ color: '#cbd5e1' }}>
             {currentGames}G <strong style={{ color: '#34d399' }}>{probText}</strong>
           </span>
@@ -469,9 +492,9 @@ export default function SupportTab({
           {signalLabel && (
             <span
               style={{
-                fontSize: '0.62rem',
+                fontSize: '0.6rem',
                 fontWeight: 800,
-                padding: '1px 5px',
+                padding: '1px 4px',
                 borderRadius: '4px',
                 background: 'rgba(15,23,42,0.9)',
                 border: `1px solid ${signalColor || '#38bdf8'}`,
@@ -481,8 +504,9 @@ export default function SupportTab({
               {signalLabel}
             </span>
           )}
+          <span style={{ fontSize: '0.62rem', color: '#38bdf8', fontWeight: 700 }}>詳細▶</span>
         </div>
-      </div>
+      </button>
 
       {/* === 上段：常設コクピット（4パネル：タップで対応モーダルを直接起動） === */}
       <div
@@ -964,7 +988,7 @@ export default function SupportTab({
                   saveHitLogs([]);
                   saveUnitHistory([]);
                   saveChecklist(checklist.map((x) => ({ ...x, checked: false })));
-                  safeSetItem('sl_personal_memo_logs', '[]');
+                  saveMemoLogs([]);
                   setShowVisibilityModal(false);
                   onToast('🔄 本日の個人実戦データを一括リセットしました');
                 }}
@@ -1069,6 +1093,8 @@ export default function SupportTab({
         saveBaseSamples={saveBaseSamples}
         hitLogs={hitLogs}
         saveHitLogs={saveHitLogs}
+        memoLogs={memoLogs}
+        saveMemoLogs={saveMemoLogs}
       />
     </div>
   );

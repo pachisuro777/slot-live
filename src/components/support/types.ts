@@ -9,6 +9,7 @@ export type SupportToolId =
   | 'smartAt'
   | 'history'
   | 'hitLog'
+  | 'slotMemo'
   | 'checklist'
   | 'time';
 
@@ -58,6 +59,12 @@ export interface HitLogEntry {
   games: number;
   kind: 'BIG' | 'REG' | 'AT' | 'CZ';
   memo?: string;
+}
+
+export interface PersonalMemoLog {
+  id: string;
+  time: string;
+  text: string;
 }
 
 export const RATE_OPTIONS = [
@@ -157,6 +164,14 @@ export const SUPPORT_TOOLS: SupportToolMeta[] = [
     color: '#60a5fa',
   },
   {
+    id: 'slotMemo',
+    category: 'record',
+    icon: '📝',
+    label: '時刻付きスロメモ',
+    shortDesc: '示唆・ハマり等の時刻記録',
+    color: '#38bdf8',
+  },
+  {
     id: 'checklist',
     category: 'finish',
     icon: '✅',
@@ -185,6 +200,7 @@ export const DEFAULT_VISIBLE_TOOLS: Record<SupportToolId, boolean> = {
   smartAt: true,
   hitLog: true,
   history: true,
+  slotMemo: true,
   checklist: true,
   time: true,
 };
@@ -201,6 +217,7 @@ export const PRESET_VISIBLE_TOOLS: Record<'all' | 'atype' | 'at', Record<Support
     smartAt: true,
     hitLog: true,
     history: true,
+    slotMemo: true,
     checklist: true,
     time: true,
   },
@@ -215,6 +232,7 @@ export const PRESET_VISIBLE_TOOLS: Record<'all' | 'atype' | 'at', Record<Support
     smartAt: false,
     hitLog: true,
     history: true,
+    slotMemo: true,
     checklist: true,
     time: true,
   },
@@ -229,6 +247,7 @@ export const PRESET_VISIBLE_TOOLS: Record<'all' | 'atype' | 'at', Record<Support
     smartAt: true,
     hitLog: true,
     history: true,
+    slotMemo: true,
     checklist: true,
     time: true,
   },

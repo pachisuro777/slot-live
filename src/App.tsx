@@ -33,7 +33,6 @@ import {
 import HelpModal from './components/HelpModal';
 import MachineInfoModal from './components/MachineInfoModal';
 import MachinePickerModal from './components/MachinePickerModal';
-import PersonalMemoModal from './components/PersonalMemoModal';
 import SupportTab from './components/SupportTab';
 
 type PlayStatus = 'playing' | 'break' | 'done';
@@ -323,8 +322,7 @@ export default function App() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const lastCallIdRef = useRef<string>('');
 
-  // 個人スロメモ＆本日の総投資（ローカル専用・実戦サポと共通連動）
-  const [showPersonalMemo, setShowPersonalMemo] = useState<boolean>(false);
+  // 本日の総投資（ローカル専用・実戦サポと共通連動）
   const [totalInvestYen, setTotalInvestYen] = useState<number>(() => {
     const raw = Number(localStorage.getItem('sl_total_invest_yen'));
     return Number.isFinite(raw) && raw >= 0 ? raw : 0;
@@ -1071,7 +1069,6 @@ export default function App() {
       ...(trimmedNote ? { note: trimmedNote } : {}),
     };
     setShowCallModal(false);
-    setShowPersonalMemo(false);
     setShowVacantModal(false);
     setCallNoteDraft('');
     await setDoc(doc(db, 'rooms', joinedRoom), { activeCall: newCall }, { merge: true });
@@ -1957,14 +1954,17 @@ export default function App() {
         </div>
       )}
 
-      {/* 個人スロメモモーダル（ローカル保存・非共有） */}
-      {showPersonalMemo && (
-        <PersonalMemoModal
-          totalInvestYen={totalInvestYen}
-          onChangeTotalInvest={handleChangeTotalInvest}
-          onVibrate={vibrateTap}
-          onClose={() => setShowPersonalMemo(false)}
-        />
+      {/* 自分の詳細分析モーダル（実戦サポコクピットから起動） */}
+      {showMyAnalysis && (
+        <div className="modal-overlay" onClick={() => setShowMyAnalysis(false)}>
+          <div
+            className="modal-box"
+            style={{ maxHeight: '88vh', overflowY: 'auto', padding: '10px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {renderDetailCard(myStatusObj, true, () => setShowMyAnalysis(false))}
+          </div>
+        </div>
       )}
 
       {/* 空き台登録モーダル（案A：チャットへ空き台カード投稿） */}
@@ -3376,7 +3376,7 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* 各機能ランチャーバー（2×2） */}
+                {/* 共有アクションバー（2ボタン） */}
                 <div
                   style={{
                     display: 'grid',
@@ -3386,21 +3386,6 @@ export default function App() {
                     borderTop: '1px solid var(--border)',
                   }}
                 >
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    style={{
-                      minHeight: '38px',
-                      background: showMyAnalysis ? '#0284c7' : '#1e293b',
-                    }}
-                    onClick={() => {
-                      vibrateTap();
-                      commitStatsInputs();
-                      setShowMyAnalysis((v) => !v);
-                    }}
-                  >
-                    {showMyAnalysis ? '📊 詳細分析を閉じる ▲' : '📊 自分の詳細分析'}
-                  </button>
                   <button
                     type="button"
                     className="btn-sm"
@@ -3422,20 +3407,6 @@ export default function App() {
                     className="btn-sm"
                     style={{
                       minHeight: '38px',
-                      background: '#1e293b',
-                    }}
-                    onClick={() => {
-                      vibrateTap();
-                      setShowPersonalMemo(true);
-                    }}
-                  >
-                    📝 個人スロメモ
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    style={{
-                      minHeight: '38px',
                       background: 'linear-gradient(180deg, #10b981, #059669)',
                     }}
                     onClick={handleShareMyBattleCard}
@@ -3444,10 +3415,6 @@ export default function App() {
                   </button>
                 </div>
               </div>
-
-              {/* 自分の詳細分析ダッシュボード */}
-              {showMyAnalysis &&
-                renderDetailCard(myStatusObj, true, () => setShowMyAnalysis(false))}
 
               {isRoomCreator && (
                 <button
@@ -3479,6 +3446,10 @@ export default function App() {
               breakMins={breakMins}
               onVibrate={vibrateTap}
               onToast={triggerToast}
+              onOpenMyAnalysis={() => {
+                commitStatsInputs();
+                setShowMyAnalysis(true);
+              }}
             />
           ) : (
             /* 以前のチャットタブ（写真共有＋戦況カード＋スタンプ＋個別DM） */
