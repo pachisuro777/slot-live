@@ -2,6 +2,7 @@ import { useState, type MutableRefObject } from 'react';
 import {
   RATE_OPTIONS,
   getNowHHMM,
+  safeSetItem,
   type BaseSample,
   type HitLogEntry,
   type SupportToolId,
@@ -214,12 +215,12 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     props.setBaseStartG(v);
-                    if (v !== '') localStorage.setItem('sl_support_base_start', v);
+                    if (v !== '') safeSetItem('sl_support_base_start', v);
                   }}
                   onBlur={() => {
                     const next = props.baseStartG.trim() === '' ? (prevValRef.current.baseStart || '0') : props.baseStartG;
                     props.setBaseStartG(next);
-                    localStorage.setItem('sl_support_base_start', next);
+                    safeSetItem('sl_support_base_start', next);
                   }}
                 />
               </div>
@@ -232,7 +233,7 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
                     onVibrate();
                     const v = String(props.currentGames);
                     props.setBaseStartG(v);
-                    localStorage.setItem('sl_support_base_start', v);
+                    safeSetItem('sl_support_base_start', v);
                   }}
                 >
                   稼働G({props.currentGames})をセット
@@ -464,12 +465,12 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     setEvYenInput(v);
-                    if (v !== '') localStorage.setItem('sl_p2_ev_yen', v);
+                    if (v !== '') safeSetItem('sl_p2_ev_yen', v);
                   }}
                   onBlur={() => {
                     const next = evYenInput.trim() === '' ? (prevValRef.current.evYen || '2500') : evYenInput;
                     setEvYenInput(next);
-                    localStorage.setItem('sl_p2_ev_yen', next);
+                    safeSetItem('sl_p2_ev_yen', next);
                   }}
                 />
               </div>
@@ -488,12 +489,12 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     setEvMinsInput(v);
-                    if (v !== '') localStorage.setItem('sl_p2_ev_mins', v);
+                    if (v !== '') safeSetItem('sl_p2_ev_mins', v);
                   }}
                   onBlur={() => {
                     const next = evMinsInput.trim() === '' ? (prevValRef.current.evMins || '60') : evMinsInput;
                     setEvMinsInput(next);
-                    localStorage.setItem('sl_p2_ev_mins', next);
+                    safeSetItem('sl_p2_ev_mins', next);
                   }}
                 />
               </div>
@@ -547,7 +548,7 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
                 onChange={(e) => {
                   const idx = Number(e.target.value);
                   props.setRateIdx(idx);
-                  localStorage.setItem('sl_support_rate_idx', String(idx));
+                  safeSetItem('sl_support_rate_idx', String(idx));
                 }}
               >
                 {RATE_OPTIONS.map((r, i) => (
@@ -574,12 +575,12 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     setGapGamesInput(v);
-                    if (v !== '') localStorage.setItem('sl_p2_gap_games', v);
+                    if (v !== '') safeSetItem('sl_p2_gap_games', v);
                   }}
                   onBlur={() => {
                     const next = gapGamesInput.trim() === '' ? (prevValRef.current.gapGames || '1000') : gapGamesInput;
                     setGapGamesInput(next);
-                    localStorage.setItem('sl_p2_gap_games', next);
+                    safeSetItem('sl_p2_gap_games', next);
                   }}
                 />
               </div>
@@ -597,12 +598,12 @@ export default function Phase2ToolModals(props: Phase2ToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9.]/g, '');
                     setGapBaseInput(v);
-                    if (v !== '') localStorage.setItem('sl_p2_gap_base', v);
+                    if (v !== '') safeSetItem('sl_p2_gap_base', v);
                   }}
                   onBlur={() => {
                     const next = gapBaseInput.trim() === '' ? (prevValRef.current.gapBase || '32') : gapBaseInput;
                     setGapBaseInput(next);
-                    localStorage.setItem('sl_p2_gap_base', next);
+                    safeSetItem('sl_p2_gap_base', next);
                   }}
                 />
               </div>

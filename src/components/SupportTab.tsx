@@ -11,6 +11,7 @@ import {
   SUPPORT_TOOLS,
   calcBreakReturnHHMM,
   calcMinutesUntil,
+  safeSetItem,
   type BaseSample,
   type ChecklistItem,
   type HitLogEntry,
@@ -134,7 +135,7 @@ export default function SupportTab({
   const saveVisibleTools = (next: Record<SupportToolId, boolean>) => {
     setVisibleTools(next);
     try {
-      localStorage.setItem('sl_support_visible_tools', JSON.stringify(next));
+      safeSetItem('sl_support_visible_tools', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -143,13 +144,13 @@ export default function SupportTab({
   const updateReplayMedals = (next: number) => {
     const clamped = Math.max(0, Math.floor(next));
     setReplayMedals(clamped);
-    localStorage.setItem('sl_support_replay_medals', String(clamped));
+    safeSetItem('sl_support_replay_medals', String(clamped));
   };
 
   const updateCounters = (next: CounterSlot[]) => {
     setCounters(next);
     try {
-      localStorage.setItem('sl_support_counters', JSON.stringify(next));
+      safeSetItem('sl_support_counters', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -158,7 +159,7 @@ export default function SupportTab({
   const saveUnitHistory = (next: UnitHistoryEntry[]) => {
     setUnitHistory(next);
     try {
-      localStorage.setItem('sl_support_unit_history', JSON.stringify(next));
+      safeSetItem('sl_support_unit_history', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -167,7 +168,7 @@ export default function SupportTab({
   const saveChecklist = (next: ChecklistItem[]) => {
     setChecklist(next);
     try {
-      localStorage.setItem('sl_support_checklist', JSON.stringify(next));
+      safeSetItem('sl_support_checklist', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -176,7 +177,7 @@ export default function SupportTab({
   const saveBaseSamples = (next: BaseSample[]) => {
     setBaseSamples(next);
     try {
-      localStorage.setItem('sl_support_base_samples', JSON.stringify(next));
+      safeSetItem('sl_support_base_samples', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -185,7 +186,7 @@ export default function SupportTab({
   const saveHitLogs = (next: HitLogEntry[]) => {
     setHitLogs(next);
     try {
-      localStorage.setItem('sl_support_hit_logs', JSON.stringify(next));
+      safeSetItem('sl_support_hit_logs', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -224,7 +225,7 @@ export default function SupportTab({
     const grapeOut = diffMedals + currentGames * 3 - bonusOut - replayOut - cherryOut;
     const grapeCount = grapeOut / 8;
     if (grapeCount > 0) grapeProbText = `1/${(currentGames / grapeCount).toFixed(2)}`;
-    const netNormalConsume = currentGames * 3 - (bonusOut - diffMedals);
+    const netNormalConsume = bonusOut - diffMedals;
     if (netNormalConsume > 0) estBaseText = `${((currentGames / netNormalConsume) * 50).toFixed(1)}G/50枚`;
   }
 
@@ -706,6 +707,59 @@ export default function SupportTab({
                   </div>
                 );
               })}
+            </div>
+
+            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
+              <div className="label" style={{ marginBottom: '6px', color: '#fca5a5' }}>
+                翌日スタート用（個人データ一括クリア）
+              </div>
+              <button
+                type="button"
+                className="btn-sm"
+                style={{
+                  width: '100%',
+                  minHeight: '40px',
+                  background: 'rgba(239, 68, 68, 0.16)',
+                  borderColor: 'rgba(239, 68, 68, 0.55)',
+                  color: '#fca5a5',
+                }}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      '本日の個人実戦データ（現金投資・貯メダル・持ちメダル・カウンター回数・AT間記録・実測ベース・初当り履歴・台移動履歴・チェック状態・スロメモ履歴）をすべてリセットしますか？\n※交換率・閉店時刻・ツール表示設定・カウンター名は維持されます。'
+                    )
+                  ) {
+                    return;
+                  }
+                  onVibrate();
+                  onChangeTotalInvest(0);
+                  updateReplayMedals(0);
+                  prevValRef.current.medals = '0';
+                  setMedalsInput('0');
+                  safeSetItem('sl_support_medals', '0');
+                  updateCounters(counters.map((c) => ({ ...c, count: 0 })));
+                  setThroughCount(0);
+                  safeSetItem('sl_at_through', '0');
+                  prevValRef.current.atGap = '0';
+                  setAtGapGames('0');
+                  safeSetItem('sl_at_gap_g', '0');
+                  prevValRef.current.yuuri = '0';
+                  setYuuriDiff('0');
+                  safeSetItem('sl_at_yuuri_diff', '0');
+                  prevValRef.current.baseStart = '0';
+                  setBaseStartG('0');
+                  safeSetItem('sl_support_base_start', '0');
+                  saveBaseSamples([]);
+                  saveHitLogs([]);
+                  saveUnitHistory([]);
+                  saveChecklist(checklist.map((x) => ({ ...x, checked: false })));
+                  safeSetItem('sl_personal_memo_logs', '[]');
+                  setShowVisibilityModal(false);
+                  onToast('🔄 本日の個人実戦データを一括リセットしました');
+                }}
+              >
+                🔄 本日の個人データを一括リセット
+              </button>
             </div>
           </div>
         </div>

@@ -3,6 +3,7 @@ import {
   EXCHANGE_UNIT_OPTIONS,
   RATE_OPTIONS,
   getNowHHMM,
+  safeSetItem,
   type ChecklistItem,
   type CounterSlot,
   type SupportToolId,
@@ -257,7 +258,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = Number(e.target.value);
                     props.setReplayLimit(v);
-                    localStorage.setItem('sl_support_replay_limit', String(v));
+                    safeSetItem('sl_support_replay_limit', String(v));
                   }}
                 >
                   <option value={460}>上限460枚</option>
@@ -285,7 +286,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                       onVibrate();
                       prevValRef.current.medals = '0';
                       props.setMedalsInput('0');
-                      localStorage.setItem('sl_support_medals', '0');
+                      safeSetItem('sl_support_medals', '0');
                     }}
                   >
                     0戻し
@@ -304,12 +305,12 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     props.setMedalsInput(v);
-                    if (v !== '') localStorage.setItem('sl_support_medals', v);
+                    if (v !== '') safeSetItem('sl_support_medals', v);
                   }}
                   onBlur={() => {
                     const next = props.medalsInput.trim() === '' ? (prevValRef.current.medals || '0') : props.medalsInput;
                     props.setMedalsInput(next);
-                    localStorage.setItem('sl_support_medals', next);
+                    safeSetItem('sl_support_medals', next);
                   }}
                 />
               </div>
@@ -320,7 +321,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const idx = Number(e.target.value);
                     props.setRateIdx(idx);
-                    localStorage.setItem('sl_support_rate_idx', String(idx));
+                    safeSetItem('sl_support_rate_idx', String(idx));
                   }}
                 >
                   {RATE_OPTIONS.map((r, i) => (
@@ -338,7 +339,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = Number(e.target.value);
                     props.setExchangeUnit(v);
-                    localStorage.setItem('sl_support_exchange_unit', String(v));
+                    safeSetItem('sl_support_exchange_unit', String(v));
                   }}
                 >
                   {EXCHANGE_UNIT_OPTIONS.map((u) => (
@@ -353,7 +354,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = Number(e.target.value);
                     props.setBudgetLimitYen(v);
-                    localStorage.setItem('sl_support_budget_yen', String(v));
+                    safeSetItem('sl_support_budget_yen', String(v));
                   }}
                 >
                   <option value={0}>OFF</option>
@@ -422,7 +423,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                 props.updateReplayMedals(0);
                 prevValRef.current.medals = '0';
                 props.setMedalsInput('0');
-                localStorage.setItem('sl_support_medals', '0');
+                safeSetItem('sl_support_medals', '0');
                 onToast('🔄 収支入力をすべて0にリセットしました');
               }}
             >
@@ -661,12 +662,12 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     props.setBigPayInput(v);
-                    if (v !== '') localStorage.setItem('sl_grape_big_pay', v);
+                    if (v !== '') safeSetItem('sl_grape_big_pay', v);
                   }}
                   onBlur={() => {
                     const next = props.bigPayInput.trim() === '' ? (prevValRef.current.bigPay || '240') : props.bigPayInput;
                     props.setBigPayInput(next);
-                    localStorage.setItem('sl_grape_big_pay', next);
+                    safeSetItem('sl_grape_big_pay', next);
                   }}
                 />
               </div>
@@ -685,12 +686,12 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     props.setRegPayInput(v);
-                    if (v !== '') localStorage.setItem('sl_grape_reg_pay', v);
+                    if (v !== '') safeSetItem('sl_grape_reg_pay', v);
                   }}
                   onBlur={() => {
                     const next = props.regPayInput.trim() === '' ? (prevValRef.current.regPay || '96') : props.regPayInput;
                     props.setRegPayInput(next);
-                    localStorage.setItem('sl_grape_reg_pay', next);
+                    safeSetItem('sl_grape_reg_pay', next);
                   }}
                 />
               </div>
@@ -741,7 +742,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                     onVibrate();
                     const next = props.throughCount + 1;
                     props.setThroughCount(next);
-                    localStorage.setItem('sl_at_through', String(next));
+                    safeSetItem('sl_at_through', String(next));
                   }}
                 >
                   +1
@@ -754,7 +755,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                     onVibrate();
                     const next = Math.max(0, props.throughCount - 1);
                     props.setThroughCount(next);
-                    localStorage.setItem('sl_at_through', String(next));
+                    safeSetItem('sl_at_through', String(next));
                   }}
                 >
                   -1
@@ -766,7 +767,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onClick={() => {
                     onVibrate();
                     props.setThroughCount(0);
-                    localStorage.setItem('sl_at_through', '0');
+                    safeSetItem('sl_at_through', '0');
                   }}
                 >
                   リセット
@@ -790,12 +791,12 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9]/g, '');
                     props.setAtGapGames(v);
-                    if (v !== '') localStorage.setItem('sl_at_gap_g', v);
+                    if (v !== '') safeSetItem('sl_at_gap_g', v);
                   }}
                   onBlur={() => {
                     const next = props.atGapGames.trim() === '' ? (prevValRef.current.atGap || '0') : props.atGapGames;
                     props.setAtGapGames(next);
-                    localStorage.setItem('sl_at_gap_g', next);
+                    safeSetItem('sl_at_gap_g', next);
                   }}
                 />
               </div>
@@ -813,12 +814,12 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   onChange={(e) => {
                     const v = e.target.value.replace(/[^0-9+-]/g, '');
                     props.setYuuriDiff(v);
-                    if (v !== '') localStorage.setItem('sl_at_yuuri_diff', v);
+                    if (v !== '') safeSetItem('sl_at_yuuri_diff', v);
                   }}
                   onBlur={() => {
                     const next = props.yuuriDiff.trim() === '' ? (prevValRef.current.yuuri || '0') : props.yuuriDiff;
                     props.setYuuriDiff(next);
-                    localStorage.setItem('sl_at_yuuri_diff', next);
+                    safeSetItem('sl_at_yuuri_diff', next);
                   }}
                 />
               </div>
@@ -1111,7 +1112,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                   style={{ minHeight: '40px', padding: '4px 8px' }}
                   onChange={(e) => {
                     props.setCloseTime(e.target.value);
-                    localStorage.setItem('sl_close_time', e.target.value);
+                    safeSetItem('sl_close_time', e.target.value);
                   }}
                 />
               </div>

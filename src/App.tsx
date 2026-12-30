@@ -304,7 +304,7 @@ export default function App() {
   // 機種早見帳マスター＆最近選んだ機種
   const [guideMachines, setGuideMachines] = useState<GuideMachine[]>(() => buildFallbackGuideMachines());
   const [recentMachineNames, setRecentMachineNames] = useState<string[]>(() => loadRecentMachineNames());
-  const [pickerTarget, setPickerTarget] = useState<'main' | 'browse' | 'vacant' | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<'main' | 'vacant' | null>(null);
   const [inspectMachine, setInspectMachine] = useState<GuideMachine | null>(null);
   const [pendingMachine, setPendingMachine] = useState<GuideMachine | null>(null);
 
@@ -385,7 +385,7 @@ export default function App() {
   const [gamesInput, setGamesInput] = useState<string>('0');
   const [bigInput, setBigInput] = useState<string>('0');
   const [regInput, setRegInput] = useState<string>('0');
-  const focusedStatRef = useRef<'unitNo' | 'games' | 'big' | 'reg' | null>(null);
+  const focusedStatRef = useRef<'store' | 'unitNo' | 'games' | 'big' | 'reg' | 'note' | null>(null);
 
   // メンバー・空き台・チャット
   const [members, setMembers] = useState<MemberStatus[]>([]);
@@ -584,7 +584,7 @@ export default function App() {
             hideStats: hidden,
           });
           if (docSnap.id === uid) {
-            setStore(data.store || '');
+            if (focusedStatRef.current !== 'store') setStore(data.store || '');
             setStatus(st);
             setBreakStart(data.breakStart || '');
             setBreakMins(Number(data.breakMins) || 50);
@@ -599,7 +599,7 @@ export default function App() {
             if (focusedStatRef.current !== 'big') setBigInput(String(bVal));
             if (focusedStatRef.current !== 'reg') setRegInput(String(rVal));
             setConfirmMin(Number(data.confirmMin) || 0);
-            setNote(data.note || '');
+            if (focusedStatRef.current !== 'note') setNote(data.note || '');
             setHideStats(hidden);
           }
         });
@@ -872,10 +872,6 @@ export default function App() {
     } else if (pickerTarget === 'vacant') {
       setRecentMachineNames(rememberRecentMachine(gm.name));
       setVacMachine(gm.name);
-      setPickerTarget(null);
-    } else if (pickerTarget === 'browse') {
-      setRecentMachineNames(rememberRecentMachine(gm.name));
-      setInspectMachine(gm);
       setPickerTarget(null);
     }
   };
@@ -2941,8 +2937,14 @@ export default function App() {
                       type="text"
                       placeholder="例：新開地店"
                       value={store}
+                      onFocus={() => {
+                        focusedStatRef.current = 'store';
+                      }}
                       onChange={(e) => setStore(e.target.value)}
-                      onBlur={() => syncMyStatus()}
+                      onBlur={() => {
+                        if (focusedStatRef.current === 'store') focusedStatRef.current = null;
+                        syncMyStatus();
+                      }}
                     />
                   </div>
                   <div style={{ flex: 1 }}>
@@ -3258,8 +3260,14 @@ export default function App() {
                     type="text"
                     placeholder="例：直撃1回、高設定示唆強×2、ぶどう良好"
                     value={note}
+                    onFocus={() => {
+                      focusedStatRef.current = 'note';
+                    }}
                     onChange={(e) => setNote(e.target.value)}
-                    onBlur={() => syncMyStatus()}
+                    onBlur={() => {
+                      if (focusedStatRef.current === 'note') focusedStatRef.current = null;
+                      syncMyStatus();
+                    }}
                   />
                 </div>
 
