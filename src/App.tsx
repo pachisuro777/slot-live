@@ -1191,6 +1191,34 @@ export default function App() {
         `・${m.name} ${storeTag}${m.machine}${unitTag}｜${m.games}G / ${probText} / 期待割${payout}${badge ? ` (${badge})` : ''}${noteTag}`
       );
     }
+
+    // 同一機種の島合算を追記
+    if (islandSummaries.length > 0) {
+      lines.push('--- 島合算（2名以上稼働） ---');
+      for (const isl of islandSummaries) {
+        const avgStr = isl.avgPayout !== null ? ` / 平均期待割${isl.avgPayout.toFixed(1)}%` : '';
+        lines.push(`・${isl.machine} (${isl.count}名)｜計${isl.totalGames}G / ${isl.probText}${avgStr}`);
+      }
+    }
+
+    // チャットへ共有された空き台(良台)カードを追記
+    const vacantMsgs = messages.filter((msg) => Boolean(msg.vacantCard));
+    if (vacantMsgs.length > 0) {
+      lines.push('--- 空き台(良台)共有 ---');
+      for (const msg of vacantMsgs) {
+        const vc = msg.vacantCard!;
+        const vStore = vc.store ? `[${vc.store}] ` : '';
+        const vUnit = vc.unitNo ? `#${vc.unitNo}` : '';
+        const vStat = vc.isAT
+          ? `${vc.games}G / ${vc.hitLabel || '初当り'}${vc.big} (${vc.probText})`
+          : `${vc.games}G / B${vc.big} R${vc.reg} (${vc.probText})`;
+        const vPayout = vc.expectedPayout !== null ? ` / 期待割${vc.expectedPayout.toFixed(1)}%` : '';
+        const vClaim = vc.claimedBy ? ` [確保済:${vc.claimedBy}]` : '';
+        const vMemo = vc.memo ? ` / ${vc.memo}` : '';
+        lines.push(`・${vStore}${vc.machine}${vUnit}｜${vStat}${vPayout}${vClaim}${vMemo}`);
+      }
+    }
+
     await navigator.clipboard.writeText(lines.join('\n'));
     setSummaryCopied(true);
     setTimeout(() => setSummaryCopied(false), 2000);
@@ -3423,15 +3451,13 @@ export default function App() {
                 </div>
               </div>
 
-              {isRoomCreator && (
-                <button
-                  className="btn-sm"
-                  style={{ width: '100%', marginTop: '4px', background: '#1e293b' }}
-                  onClick={handleCopySummary}
-                >
-                  {summaryCopied ? '✅ 本日のまとめをコピーしました' : '📋 本日の稼働まとめをコピー（開設者限定）'}
-                </button>
-              )}
+              <button
+                className="btn-sm"
+                style={{ width: '100%', marginTop: '4px', background: '#1e293b' }}
+                onClick={handleCopySummary}
+              >
+                {summaryCopied ? '✅ 本日のまとめをコピーしました' : '📋 本日の稼働まとめをコピー'}
+              </button>
             </>
           ) : activeTab === 'support' ? (
             <SupportTab
