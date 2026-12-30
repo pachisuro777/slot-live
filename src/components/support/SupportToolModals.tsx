@@ -206,7 +206,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
           <div>
             <div className="row space-between mb-8">
               <div>
-                <div className="muted" style={{ fontSize: '0.7rem' }}>現金投資（スロメモ連動）</div>
+                <div className="muted" style={{ fontSize: '0.7rem' }}>本日の現金投資</div>
                 <div style={{ fontSize: '1.1rem', fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
                   ¥{props.totalInvestYen.toLocaleString()}
                 </div>
