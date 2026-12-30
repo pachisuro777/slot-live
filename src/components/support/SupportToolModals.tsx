@@ -214,6 +214,19 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                 <button type="button" className="btn-sm" onClick={() => { onVibrate(); props.onChangeTotalInvest(props.totalInvestYen + 1000); }}>+1k</button>
                 <button type="button" className="btn-sm" onClick={() => { onVibrate(); props.onChangeTotalInvest(props.totalInvestYen + 5000); }}>+5k</button>
                 <button type="button" className="btn-sm" style={{ background: '#475569' }} onClick={() => { onVibrate(); props.onChangeTotalInvest(Math.max(0, props.totalInvestYen - 1000)); }}>-1k</button>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  style={{ background: '#334155', fontSize: '0.7rem' }}
+                  onClick={() => {
+                    if (props.totalInvestYen === 0) return;
+                    if (!window.confirm('現金投資を 0円 にリセットしますか？')) return;
+                    onVibrate();
+                    props.onChangeTotalInvest(0);
+                  }}
+                >
+                  0戻し
+                </button>
               </div>
             </div>
 
@@ -262,7 +275,22 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
 
             <div className="row mb-8" style={{ gap: '6px' }}>
               <div style={{ flex: 1 }}>
-                <label className="label">持ちメダル</label>
+                <div className="row space-between" style={{ marginBottom: '4px' }}>
+                  <label className="label" style={{ margin: 0 }}>持ちメダル</label>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{ minHeight: '20px', padding: '0 6px', fontSize: '0.64rem', background: '#334155' }}
+                    onClick={() => {
+                      onVibrate();
+                      prevValRef.current.medals = '0';
+                      props.setMedalsInput('0');
+                      localStorage.setItem('sl_support_medals', '0');
+                    }}
+                  >
+                    0戻し
+                  </button>
+                </div>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -382,6 +410,24 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
                 </div>
               </div>
             </div>
+
+            <button
+              type="button"
+              className="btn-sm"
+              style={{ width: '100%', marginTop: '10px', background: '#334155', color: '#cbd5e1' }}
+              onClick={() => {
+                if (!window.confirm('現金投資・貯メダル・持ちメダルをすべて 0 にリセットしますか？')) return;
+                onVibrate();
+                props.onChangeTotalInvest(0);
+                props.updateReplayMedals(0);
+                prevValRef.current.medals = '0';
+                props.setMedalsInput('0');
+                localStorage.setItem('sl_support_medals', '0');
+                onToast('🔄 収支入力をすべて0にリセットしました');
+              }}
+            >
+              🔄 収支入力をすべて0にリセット
+            </button>
           </div>
         )}
 

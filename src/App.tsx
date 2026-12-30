@@ -1009,6 +1009,13 @@ export default function App() {
       triggerToast('総回転数を入力してから共有してください');
       return;
     }
+    const statPreview = isAT
+      ? `${curG}G / ${currentSpec?.hitLabel || '初当り'} ${curB}`
+      : `${curG}G / B${curB} R${curR}`;
+    const unitTag = unitNo ? ` #${unitNo}` : '';
+    if (!window.confirm(`以下の戦況をチャットへ共有しますか？\n\n${machine}${unitTag}\n${statPreview}`)) {
+      return;
+    }
     try {
       await commitStatsInputs();
 
@@ -2223,19 +2230,33 @@ export default function App() {
         </div>
 
         <div className="row" style={{ gap: '4px', flexShrink: 0 }}>
+          {joinedRoom && (
+            <>
+              <button
+                className="btn-sm"
+                title="全員へ現場コールを発信"
+                style={{
+                  padding: '6px 8px',
+                  fontSize: '0.74rem',
+                  whiteSpace: 'nowrap',
+                  background: 'linear-gradient(180deg, #f59e0b, #d97706)',
+                }}
+                onClick={() => {
+                  vibrateTap();
+                  setShowCallModal(true);
+                }}
+              >
+                📢 コール
+              </button>
+
+              <button className="btn-sm" style={{ whiteSpace: 'nowrap', padding: '6px 8px' }} onClick={handleLeave}>
+                退出
+              </button>
+            </>
+          )}
           <button
             className="btn-sm"
-            title="機種早見表を検索"
-            style={{ minWidth: '34px', padding: '6px 8px' }}
-            onClick={() => {
-              vibrateTap();
-              setPickerTarget('browse');
-            }}
-          >
-            📖
-          </button>
-          <button
-            className="btn-sm"
+            title="設定・ガイド・履歴"
             style={{ minWidth: '34px', padding: '6px 8px' }}
             onClick={() => {
               vibrateTap();
@@ -2244,29 +2265,6 @@ export default function App() {
           >
             ⚙️
           </button>
-          {joinedRoom && (
-            <>
-              <button
-                className="btn-sm"
-                title="全員へ現場コールを発信"
-                style={{
-                  minWidth: '34px',
-                  padding: '6px 7px',
-                  background: 'linear-gradient(180deg, #f59e0b, #d97706)',
-                }}
-                onClick={() => {
-                  vibrateTap();
-                  setShowCallModal(true);
-                }}
-              >
-                📢
-              </button>
-
-              <button className="btn-sm" style={{ whiteSpace: 'nowrap' }} onClick={handleLeave}>
-                退出
-              </button>
-            </>
-          )}
         </div>
       </header>
 
@@ -2505,24 +2503,41 @@ export default function App() {
           {activeTab === 'board' ? (
             <>
               {/* コントロールバー（配分前提切替） */}
-              <div className="row space-between mb-8" style={{ flexWrap: 'wrap', gap: '6px' }}>
-                <div className="row" style={{ gap: '4px' }}>
-                  {PRIOR_LABELS.map((p) => (
-                    <button
-                      key={p.mode}
-                      className="btn-sm"
-                      style={{
-                        background:
-                          prior === p.mode ? 'linear-gradient(180deg, #0ea5e9, #0284c7)' : undefined,
-                      }}
-                      onClick={() => handleChangePrior(p.mode)}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
+              <div className="row space-between mb-8" style={{ flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '4px',
+                    width: '186px',
+                    flexShrink: 0,
+                  }}
+                >
+                  {PRIOR_LABELS.map((p) => {
+                    const isActive = prior === p.mode;
+                    return (
+                      <button
+                        key={p.mode}
+                        className="btn-sm"
+                        style={{
+                          width: '100%',
+                          padding: '5px 2px',
+                          fontSize: '0.74rem',
+                          background: isActive
+                            ? 'linear-gradient(180deg, #d97706, #b45309)'
+                            : '#1e293b',
+                          borderColor: isActive ? '#f59e0b' : '#334155',
+                          color: isActive ? '#fff' : '#cbd5e1',
+                        }}
+                        onClick={() => handleChangePrior(p.mode)}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                <span className="muted" style={{ fontSize: '0.7rem' }}>
-                  配分前提（全員同期）
+                <span className="muted" style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}>
+                  ※設定分析に反映（全員同期）
                 </span>
               </div>
 
