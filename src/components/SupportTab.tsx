@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import SupportToolModals from './support/SupportToolModals';
+import Phase2ToolModals from './support/Phase2ToolModals';
 import {
   DEFAULT_CHECKLIST,
   DEFAULT_COUNTERS,
@@ -10,7 +11,9 @@ import {
   SUPPORT_TOOLS,
   calcBreakReturnHHMM,
   calcMinutesUntil,
+  type BaseSample,
   type ChecklistItem,
+  type HitLogEntry,
   type CounterSlot,
   type SupportToolId,
   type UnitHistoryEntry,
@@ -114,6 +117,15 @@ export default function SupportTab({
     loadJson<ChecklistItem[]>('sl_support_checklist', DEFAULT_CHECKLIST)
   );
 
+  // Phase 2: 実測ベース & 初当り履歴
+  const [baseStartG, setBaseStartG] = useState<string>(() => localStorage.getItem('sl_support_base_start') || '0');
+  const [baseSamples, setBaseSamples] = useState<BaseSample[]>(() =>
+    loadJson<BaseSample[]>('sl_support_base_samples', [])
+  );
+  const [hitLogs, setHitLogs] = useState<HitLogEntry[]>(() =>
+    loadJson<HitLogEntry[]>('sl_support_hit_logs', [])
+  );
+
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 30000);
     return () => window.clearInterval(t);
@@ -156,6 +168,24 @@ export default function SupportTab({
     setChecklist(next);
     try {
       localStorage.setItem('sl_support_checklist', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const saveBaseSamples = (next: BaseSample[]) => {
+    setBaseSamples(next);
+    try {
+      localStorage.setItem('sl_support_base_samples', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const saveHitLogs = (next: HitLogEntry[]) => {
+    setHitLogs(next);
+    try {
+      localStorage.setItem('sl_support_hit_logs', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -254,6 +284,14 @@ export default function SupportTab({
             `  [${h.time}] ${h.machine}${h.unitNo ? ` #${h.unitNo}` : ''}: ${d >= 0 ? '+' : ''}¥${d.toLocaleString()}${h.memo ? ` (${h.memo})` : ''}`
           );
         });
+    }
+
+    if (hitLogs.length > 0) {
+      lines.push('--- 初当り履歴 ---');
+      hitLogs
+        .slice(0, 20)
+        .reverse()
+        .forEach((h) => lines.push(`  [${h.time}] ${h.games}G ${h.kind}${h.memo ? ` (${h.memo})` : ''}`));
     }
 
     if (memoLogs.length > 0) {
@@ -744,6 +782,28 @@ export default function SupportTab({
         saveUnitHistory={saveUnitHistory}
         checklist={checklist}
         saveChecklist={saveChecklist}
+      />
+
+      {/* === Phase 2 ツール詳細モーダル（方式A） === */}
+      <Phase2ToolModals
+        activeTool={activeTool}
+        onClose={() => setActiveTool(null)}
+        onVibrate={onVibrate}
+        onToast={onToast}
+        prevValRef={prevValRef}
+        currentGames={currentGames}
+        rateIdx={rateIdx}
+        setRateIdx={setRateIdx}
+        closeDiffMin={closeDiffMin}
+        closeTime={closeTime}
+        basePer1k={basePer1k}
+        onApplyBaseToCeiling={(avgStr) => setBasePer1k(avgStr)}
+        baseStartG={baseStartG}
+        setBaseStartG={setBaseStartG}
+        baseSamples={baseSamples}
+        saveBaseSamples={saveBaseSamples}
+        hitLogs={hitLogs}
+        saveHitLogs={saveHitLogs}
       />
     </div>
   );

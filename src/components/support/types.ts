@@ -1,10 +1,14 @@
 export type SupportToolId =
   | 'balance'
   | 'ceiling'
+  | 'realBase'
+  | 'evHourly'
+  | 'gapCalc'
   | 'counter'
   | 'grape'
   | 'smartAt'
   | 'history'
+  | 'hitLog'
   | 'checklist'
   | 'time';
 
@@ -41,6 +45,21 @@ export interface ChecklistItem {
   checked: boolean;
 }
 
+export interface BaseSample {
+  id: string;
+  time: string;
+  endG: number;
+  deltaG: number;
+}
+
+export interface HitLogEntry {
+  id: string;
+  time: string;
+  games: number;
+  kind: 'BIG' | 'REG' | 'AT' | 'CZ';
+  memo?: string;
+}
+
 export const RATE_OPTIONS = [
   { label: '等価 (5.0枚)', yenPerMedal: 20, lendPer1k: 50 },
   { label: '5.2枚', yenPerMedal: 100 / 5.2, lendPer1k: 46 },
@@ -74,6 +93,30 @@ export const SUPPORT_TOOLS: SupportToolMeta[] = [
     color: '#fbbf24',
   },
   {
+    id: 'realBase',
+    category: 'calc',
+    icon: '📏',
+    label: '実測ベースメモ',
+    shortDesc: '1k回転数平均→天井へ反映',
+    color: '#38bdf8',
+  },
+  {
+    id: 'evHourly',
+    category: 'calc',
+    icon: '⏱',
+    label: '期待値・時給チェック',
+    shortDesc: '時給換算・閉店消化可否',
+    color: '#f59e0b',
+  },
+  {
+    id: 'gapCalc',
+    category: 'calc',
+    icon: '⚖️',
+    label: '持ち玉vs現金ギャップ',
+    shortDesc: '非等価ホールの損失目安',
+    color: '#f472b6',
+  },
+  {
     id: 'counter',
     category: 'record',
     icon: '🔢',
@@ -96,6 +139,14 @@ export const SUPPORT_TOOLS: SupportToolMeta[] = [
     label: 'AT間＆スルー記録',
     shortDesc: 'スルー回数・有利区間差枚',
     color: '#fb7185',
+  },
+  {
+    id: 'hitLog',
+    category: 'record',
+    icon: '🎰',
+    label: '初当り履歴ミニログ',
+    shortDesc: '当選G数・平均＆最大ハマり',
+    color: '#2dd4bf',
   },
   {
     id: 'history',
@@ -126,9 +177,13 @@ export const SUPPORT_TOOLS: SupportToolMeta[] = [
 export const DEFAULT_VISIBLE_TOOLS: Record<SupportToolId, boolean> = {
   balance: true,
   ceiling: true,
+  realBase: true,
+  evHourly: true,
+  gapCalc: true,
   counter: true,
   grape: true,
   smartAt: true,
+  hitLog: true,
   history: true,
   checklist: true,
   time: true,
@@ -138,9 +193,13 @@ export const PRESET_VISIBLE_TOOLS: Record<'all' | 'atype' | 'at', Record<Support
   all: {
     balance: true,
     ceiling: true,
+    realBase: true,
+    evHourly: true,
+    gapCalc: true,
     counter: true,
     grape: true,
     smartAt: true,
+    hitLog: true,
     history: true,
     checklist: true,
     time: true,
@@ -148,9 +207,13 @@ export const PRESET_VISIBLE_TOOLS: Record<'all' | 'atype' | 'at', Record<Support
   atype: {
     balance: true,
     ceiling: false,
+    realBase: true,
+    evHourly: false,
+    gapCalc: true,
     counter: true,
     grape: true,
     smartAt: false,
+    hitLog: true,
     history: true,
     checklist: true,
     time: true,
@@ -158,9 +221,13 @@ export const PRESET_VISIBLE_TOOLS: Record<'all' | 'atype' | 'at', Record<Support
   at: {
     balance: true,
     ceiling: true,
+    realBase: true,
+    evHourly: true,
+    gapCalc: true,
     counter: true,
     grape: false,
     smartAt: true,
+    hitLog: true,
     history: true,
     checklist: true,
     time: true,

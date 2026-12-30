@@ -108,7 +108,8 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
   const [histMemo, setHistMemo] = useState<string>('');
   const [newCheckText, setNewCheckText] = useState<string>('');
 
-  if (!activeTool) return null;
+  const PHASE1_IDS: SupportToolId[] = ['balance', 'ceiling', 'counter', 'grape', 'smartAt', 'history', 'checklist', 'time'];
+  if (!activeTool || !PHASE1_IDS.includes(activeTool)) return null;
 
   const rate = RATE_OPTIONS[props.rateIdx] || RATE_OPTIONS[0];
   const replayRemain = props.replayLimit > 0 ? Math.max(0, props.replayLimit - props.replayMedals) : null;
@@ -165,7 +166,8 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
     setNewCheckText('');
   };
 
-  const modalTitleMap: Record<SupportToolId, { title: string; color: string }> = {
+  type Phase1ToolId = 'balance' | 'ceiling' | 'counter' | 'grape' | 'smartAt' | 'history' | 'checklist' | 'time';
+  const modalTitleMap: Record<Phase1ToolId, { title: string; color: string }> = {
     balance: { title: '💴 収支 ＆ 端数メダル設定', color: '#34d399' },
     ceiling: { title: '🎯 天井投資 ＆ 閉店欠損チェック', color: '#fbbf24' },
     counter: { title: '🔢 汎用ワンタップカウンター', color: '#38bdf8' },
@@ -175,7 +177,7 @@ export default function SupportToolModals(props: SupportToolModalsProps) {
     checklist: { title: '✅ ヤメ時・帰宅前チェック', color: '#4ade80' },
     time: { title: '⏰ 閉店・休憩 残り時間設定', color: '#c084fc' },
   };
-  const headerMeta = modalTitleMap[activeTool];
+  const headerMeta = modalTitleMap[activeTool as Phase1ToolId];
 
   return (
     <div className="modal-overlay" onClick={onClose}>
