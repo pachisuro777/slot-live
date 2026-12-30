@@ -1199,6 +1199,22 @@ export default function App() {
     setTimeout(() => setSummaryCopied(false), 2000);
   };
 
+  const resetLocalPlayStats = () => {
+    setStatus('playing');
+    setBreakStart('');
+    setUnitNo('');
+    setUnitNoInput('');
+    setGames(0);
+    setBig(0);
+    setReg(0);
+    setGamesInput('0');
+    setBigInput('0');
+    setRegInput('0');
+    setConfirmMin(0);
+    setNote('');
+    setHideStats(false);
+  };
+
   const handleCreateRoom = async () => {
     if (!uid) return;
     vibrateTap();
@@ -1208,6 +1224,8 @@ export default function App() {
     localStorage.setItem('sl_last_room', newCode);
     localStorage.setItem('sl_store', trimmedStore);
     if (trimmedStore) rememberStore(trimmedStore);
+
+    resetLocalPlayStats();
 
     await setDoc(doc(db, 'rooms', newCode), {
       prior: createPrior,
@@ -1231,7 +1249,7 @@ export default function App() {
       breakStart: '',
       breakMins: 50,
       machine,
-      unitNo,
+      unitNo: '',
       games: 0,
       big: 0,
       reg: 0,
@@ -1250,29 +1268,66 @@ export default function App() {
     localStorage.setItem('sl_last_room', code);
 
     let inheritedStore = store.trim();
+    let hasExistingMemberData = false;
+    let existingStore = '';
+
     try {
-      const roomSnap = await getDoc(doc(db, 'rooms', code));
+      const [roomSnap, memberSnap] = await Promise.all([
+        getDoc(doc(db, 'rooms', code)),
+        getDoc(doc(db, 'rooms', code, 'members', uid)),
+      ]);
       const rData = roomSnap.data();
       if (rData && typeof rData.defaultStore === 'string' && rData.defaultStore.trim()) {
         inheritedStore = rData.defaultStore.trim();
         setStore(inheritedStore);
         rememberStore(inheritedStore);
       }
+      if (memberSnap.exists()) {
+        hasExistingMemberData = true;
+        const mData = memberSnap.data();
+        if (typeof mData?.store === 'string') {
+          existingStore = mData.store;
+        }
+      }
     } catch {
       // ignore
     }
 
-    setJoinedRoom(code);
-    window.history.replaceState(null, '', `?room=${code}`);
-    await setDoc(
-      doc(db, 'rooms', code, 'members', uid),
-      {
+    if (hasExistingMemberData) {
+      // 誤退出などによる既存ルームへの再入室：既存データを維持したまま復帰
+      setJoinedRoom(code);
+      window.history.replaceState(null, '', `?room=${code}`);
+      await setDoc(
+        doc(db, 'rooms', code, 'members', uid),
+        {
+          name: name.trim() || 'メンバー',
+          ...(existingStore ? {} : { store: inheritedStore }),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      // 初参加の新しいルーム：前のルームの稼働データをリセットして初期登録
+      resetLocalPlayStats();
+      setJoinedRoom(code);
+      window.history.replaceState(null, '', `?room=${code}`);
+      await setDoc(doc(db, 'rooms', code, 'members', uid), {
         name: name.trim() || 'メンバー',
         store: inheritedStore,
+        status: 'playing',
+        breakStart: '',
+        breakMins: 50,
+        machine,
+        unitNo: '',
+        games: 0,
+        big: 0,
+        reg: 0,
+        confirmMin: 0,
+        note: '',
+        hideStats: false,
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      });
+    }
   };
 
   const handleCopyInvite = async () => {
