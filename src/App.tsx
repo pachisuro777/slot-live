@@ -104,6 +104,16 @@ interface VacantCardData {
   claimedBy?: string | null;
 }
 
+interface LiveEvent {
+  id: string;
+  uid: string;
+  name: string;
+  kind: 'big' | 'reg' | 'at' | 'confirm' | 'break' | 'resume';
+  text: string;
+  time: string;
+  createdAt: Timestamp | null;
+}
+
 interface ChatMessage {
   id: string;
   uid: string;
@@ -316,6 +326,10 @@ export default function App() {
 
   // 現場コール（全員バナー通知）
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
+  const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
+  const [showEventsModal, setShowEventsModal] = useState<boolean>(false);
+  const [gamesHighlight, setGamesHighlight] = useState<boolean>(false);
+  const gamesHighlightTimerRef = useRef<number | null>(null);
   const [showCallModal, setShowCallModal] = useState<boolean>(false);
   const [callPresetIdx, setCallPresetIdx] = useState<number>(0);
   const [callNoteDraft, setCallNoteDraft] = useState<string>('');
@@ -543,6 +557,8 @@ export default function App() {
         }
       } else {
         setActiveCall(null);
+    setLiveEvents([]);
+    setShowEventsModal(false);
       }
     });
     return () => unsubscribe();
@@ -664,6 +680,33 @@ export default function App() {
     return () => unsubscribe();
   }, [uid, joinedRoom]);
 
+  // ライブ速報イベントの購読（直近15件）
+  useEffect(() => {
+    if (!uid || !joinedRoom) return;
+    const q = query(
+      collection(db, 'rooms', joinedRoom, 'events'),
+      orderBy('createdAt', 'desc'),
+      limit(15)
+    );
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const list: LiveEvent[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        list.push({
+          id: docSnap.id,
+          uid: d.uid || '',
+          name: d.name || 'メンバー',
+          kind: (d.kind as LiveEvent['kind']) || 'big',
+          text: d.text || '',
+          time: d.time || '--:--',
+          createdAt: (d.createdAt as Timestamp | null) || null,
+        });
+      });
+      setLiveEvents(list);
+    });
+    return () => unsubscribe();
+  }, [uid, joinedRoom]);
+
   const visibleMessages = messages.filter(
     (msg) => !msg.toUid || msg.toUid === uid || msg.uid === uid
   );
@@ -745,7 +788,67 @@ export default function App() {
     );
   };
 
+  const recordLiveEvent = async (kind: LiveEvent['kind'], text: string) => {
+    if (!uid || !joinedRoom || !text.trim()) return;
+    try {
+      await addDoc(collection(db, 'rooms', joinedRoom, 'events'), {
+        uid,
+        name: name.trim() || 'メンバー',
+        kind,
+        text: text.trim(),
+        time: getNowHHMM(),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // ignore event logging errors
+    }
+  };
+
+  const triggerGamesHighlight = () => {
+    setGamesHighlight(true);
+    if (gamesHighlightTimerRef.current) {
+      window.clearTimeout(gamesHighlightTimerRef.current);
+    }
+    gamesHighlightTimerRef.current = window.setTimeout(() => {
+      setGamesHighlight(false);
+    }, 2500);
+  };
+
+  const handleQuickBonusAdd = async (target: 'big' | 'reg') => {
+    vibrateTap();
+    const curG = gamesInput.trim() === '' ? games : Math.max(0, Math.floor(Number(gamesInput) || 0));
+    const curB = bigInput.trim() === '' ? big : Math.max(0, Math.floor(Number(bigInput) || 0));
+    const curR = isAT
+      ? 0
+      : regInput.trim() === ''
+        ? reg
+        : Math.max(0, Math.floor(Number(regInput) || 0));
+
+    const nextB = target === 'big' ? curB + 1 : curB;
+    const nextR = target === 'reg' && !isAT ? curR + 1 : curR;
+
+    setGames(curG);
+    setBig(nextB);
+    setReg(nextR);
+    setBigInput(String(nextB));
+    if (!isAT) setRegInput(String(nextR));
+
+    triggerGamesHighlight();
+    await syncMyStatus({ games: curG, big: nextB, reg: nextR });
+
+    const label = target === 'big' ? (isAT ? currentSpec?.hitLabel || '初当り' : 'BIG') : 'REG';
+    const count = target === 'big' ? nextB : nextR;
+    triggerToast(`🎰 ${label} +1（通算${count}回）｜必要ならG数も更新`);
+
+    if (!hideStats) {
+      const kind: LiveEvent['kind'] = target === 'big' ? (isAT ? 'at' : 'big') : 'reg';
+      await recordLiveEvent(kind, `${machine}で${label}（通算${count}回）`);
+    }
+  };
+
   const commitStatsInputs = async (blurredField?: 'games' | 'big' | 'reg') => {
+    const prevB = big;
+    const prevR = reg;
     const nextG = gamesInput.trim() === '' ? games : Math.max(0, Math.floor(Number(gamesInput) || 0));
     const nextB = bigInput.trim() === '' ? big : Math.max(0, Math.floor(Number(bigInput) || 0));
     const nextR = isAT
@@ -766,6 +869,20 @@ export default function App() {
       if (focusedStatRef.current !== 'reg') setRegInput(String(nextR));
     }
     await syncMyStatus({ games: nextG, big: nextB, reg: nextR });
+
+    // 前回値より増加した確定時のみライブ速報へ記録（誤入力減算や数値ひかえめ時は除外）
+    if (!hideStats) {
+      const diffB = nextB - prevB;
+      const diffR = isAT ? 0 : nextR - prevR;
+      if (diffB > 0 && diffR > 0) {
+        await recordLiveEvent('big', `${machine}でBIG+${diffB} / REG+${diffR}（B${nextB} R${nextR}）`);
+      } else if (diffB > 0) {
+        const lbl = isAT ? currentSpec?.hitLabel || '初当り' : 'BIG';
+        await recordLiveEvent(isAT ? 'at' : 'big', `${machine}で${lbl}（通算${nextB}回）`);
+      } else if (diffR > 0) {
+        await recordLiveEvent('reg', `${machine}でREG（通算${nextR}回）`);
+      }
+    }
   };
 
   const handleSendMessage = async (
@@ -1982,6 +2099,90 @@ export default function App() {
         </div>
       )}
 
+      {/* ⚡ ライブ速報履歴モーダル（直近15件） */}
+      {showEventsModal && (
+        <div className="modal-overlay" onClick={() => setShowEventsModal(false)}>
+          <div
+            className="modal-box"
+            style={{ maxHeight: '84vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row space-between mb-12">
+              <strong style={{ fontSize: '0.96rem', color: '#fbbf24' }}>⚡ ライブ速報（直近15件）</strong>
+              <button
+                type="button"
+                className="btn-sm"
+                style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                onClick={() => setShowEventsModal(false)}
+              >
+                閉じる
+              </button>
+            </div>
+            {liveEvents.length === 0 ? (
+              <div className="muted" style={{ textAlign: 'center', fontSize: '0.78rem', padding: '18px 8px' }}>
+                まだ速報はありません。ボーナス加算や確定演出・休憩の動きがあると自動でここに記録されます。
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {liveEvents.map((ev) => {
+                  const icon =
+                    ev.kind === 'big'
+                      ? '🔴'
+                      : ev.kind === 'reg'
+                        ? '🔵'
+                        : ev.kind === 'at'
+                          ? '⚡'
+                          : ev.kind === 'confirm'
+                            ? '🏆'
+                            : ev.kind === 'break'
+                              ? '☕'
+                              : '🟢';
+                  return (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => {
+                        vibrateTap();
+                        setShowEventsModal(false);
+                        if (ev.uid === uid) {
+                          setShowMyAnalysis(true);
+                        } else if (members.some((m) => m.uid === ev.uid)) {
+                          setSelectedUid(ev.uid);
+                        }
+                      }}
+                      style={{
+                        width: '100%',
+                        minHeight: '38px',
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                        background: '#0b1120',
+                        border: '1px solid #1e293b',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        textAlign: 'left',
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0, color: '#f1f5f9', lineHeight: 1.4 }}>
+                        <span style={{ marginRight: '5px' }}>{icon}</span>
+                        <span style={{ color: '#38bdf8', fontWeight: 700, marginRight: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                          [{ev.time}]
+                        </span>
+                        <strong style={{ marginRight: '5px' }}>{ev.name}</strong>
+                        <span>{ev.text}</span>
+                      </div>
+                      <span style={{ fontSize: '0.64rem', color: '#64748b', flexShrink: 0 }}>詳細▶</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 自分の詳細分析モーダル（実戦サポコクピットから起動） */}
       {showMyAnalysis && (
         <div className="modal-overlay" onClick={() => setShowMyAnalysis(false)}>
@@ -2678,6 +2879,57 @@ export default function App() {
                 )}
               </div>
 
+              {/* ⚡ ライブ速報バー（1行ティッカー：タップで直近15件履歴モーダル） */}
+              <button
+                type="button"
+                onClick={() => {
+                  vibrateTap();
+                  setShowEventsModal(true);
+                }}
+                style={{
+                  width: '100%',
+                  minHeight: '32px',
+                  padding: '5px 9px',
+                  marginBottom: '6px',
+                  borderRadius: '8px',
+                  background: liveEvents.length > 0 ? 'rgba(14, 165, 233, 0.12)' : '#0b1120',
+                  border: liveEvents.length > 0 ? '1px solid rgba(56, 189, 248, 0.45)' : '1px solid var(--border)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  textAlign: 'left',
+                  fontSize: '0.72rem',
+                }}
+              >
+                <div
+                  style={{
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    color: liveEvents.length > 0 ? '#e0f2fe' : '#94a3b8',
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  {liveEvents.length > 0 ? (
+                    <>
+                      <span style={{ color: '#fbbf24', fontWeight: 800, marginRight: '5px' }}>⚡</span>
+                      <span style={{ color: '#38bdf8', fontWeight: 700, marginRight: '5px', fontVariantNumeric: 'tabular-nums' }}>
+                        {liveEvents[0].time}
+                      </span>
+                      <strong style={{ marginRight: '4px' }}>{liveEvents[0].name}</strong>
+                      {liveEvents[0].text}
+                    </>
+                  ) : (
+                    '⚡ ライブ速報：ボーナスや確定演出・休憩の動きがここに表示されます'
+                  )}
+                </div>
+                <span style={{ fontSize: '0.64rem', color: '#38bdf8', fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>
+                  {liveEvents.length > 0 ? `履歴(${liveEvents.length}) ▶` : '履歴 ▶'}
+                </span>
+              </button>
+
               {/* 上部：参加者の稼働LIVEバー（タップで以前の参加者稼働詳細カードを開く）＋ 全員一覧 */}
               <div className="row space-between" style={{ gap: '6px', marginBottom: '6px', alignItems: 'stretch' }}>
                 <div
@@ -3038,12 +3290,19 @@ export default function App() {
                     <select
                       value={status}
                       onChange={(e) => {
+                        const prevSt = status;
                         const nextSt = e.target.value as PlayStatus;
                         setStatus(nextSt);
                         const nextBreakStart =
                           nextSt === 'break' ? breakStart || getNowHHMM() : '';
                         setBreakStart(nextBreakStart);
                         syncMyStatus({ status: nextSt, breakStart: nextBreakStart });
+                        if (nextSt === 'break' && prevSt !== 'break') {
+                          const ret = calcReturnHHMM(nextBreakStart, breakMins);
+                          recordLiveEvent('break', `休憩入り（戻り予定 ${ret}）`);
+                        } else if (nextSt === 'playing' && prevSt === 'break') {
+                          recordLiveEvent('resume', `稼働再開（${machine}）`);
+                        }
                       }}
                     >
                       <option value="playing">🟢 稼働中</option>
@@ -3232,16 +3491,25 @@ export default function App() {
                   </div>
 
                   <div className="row mb-8" style={{ gap: '6px' }}>
-                    <div style={{ flex: 1 }}>
-                      <label className="label">{isAT ? '通常G数' : '総回転数'}</label>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <label className="label" style={{ color: gamesHighlight ? '#fbbf24' : undefined }}>
+                        {isAT ? '通常G数' : '総回転数'}
+                        {gamesHighlight ? ' (更新)' : ''}
+                      </label>
                       <input
                         type="text"
                         inputMode="numeric"
                         pattern="[0-9]*"
                         placeholder={String(games)}
                         value={gamesInput}
+                        style={{
+                          borderColor: gamesHighlight ? '#f59e0b' : undefined,
+                          boxShadow: gamesHighlight ? '0 0 0 2px rgba(245, 158, 11, 0.35)' : undefined,
+                          transition: 'border-color 0.2s, box-shadow 0.2s',
+                        }}
                         onFocus={() => {
                           focusedStatRef.current = 'games';
+                          setGamesHighlight(false);
                           setGamesInput('');
                         }}
                         onChange={(e) => setGamesInput(e.target.value.replace(/[^0-9]/g, ''))}
@@ -3251,44 +3519,82 @@ export default function App() {
                         }}
                       />
                     </div>
-                    <div style={{ flex: 1 }}>
+                    <div style={{ flex: 1.15, minWidth: 0 }}>
                       <label className="label">{isAT ? currentSpec?.hitLabel || '初当り' : 'BIG'}</label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        placeholder={String(big)}
-                        value={bigInput}
-                        onFocus={() => {
-                          focusedStatRef.current = 'big';
-                          setBigInput('');
-                        }}
-                        onChange={(e) => setBigInput(e.target.value.replace(/[^0-9]/g, ''))}
-                        onBlur={() => {
-                          if (focusedStatRef.current === 'big') focusedStatRef.current = null;
-                          commitStatsInputs('big');
-                        }}
-                      />
-                    </div>
-                    {!isAT && (
-                      <div style={{ flex: 1 }}>
-                        <label className="label">REG</label>
+                      <div style={{ display: 'flex', gap: '4px' }}>
                         <input
                           type="text"
                           inputMode="numeric"
                           pattern="[0-9]*"
-                          placeholder={String(reg)}
-                          value={regInput}
+                          placeholder={String(big)}
+                          value={bigInput}
+                          style={{ flex: 1, minWidth: 0 }}
                           onFocus={() => {
-                            focusedStatRef.current = 'reg';
-                            setRegInput('');
+                            focusedStatRef.current = 'big';
+                            setBigInput('');
                           }}
-                          onChange={(e) => setRegInput(e.target.value.replace(/[^0-9]/g, ''))}
+                          onChange={(e) => setBigInput(e.target.value.replace(/[^0-9]/g, ''))}
                           onBlur={() => {
-                            if (focusedStatRef.current === 'reg') focusedStatRef.current = null;
-                            commitStatsInputs('reg');
+                            if (focusedStatRef.current === 'big') focusedStatRef.current = null;
+                            commitStatsInputs('big');
                           }}
                         />
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          title={`${isAT ? currentSpec?.hitLabel || '初当り' : 'BIG'}を+1して即時同期`}
+                          style={{
+                            minWidth: '34px',
+                            padding: '0 6px',
+                            fontSize: '0.76rem',
+                            fontWeight: 800,
+                            background: 'linear-gradient(180deg, #e11d48, #be123c)',
+                            flexShrink: 0,
+                          }}
+                          onClick={() => handleQuickBonusAdd('big')}
+                        >
+                          +1
+                        </button>
+                      </div>
+                    </div>
+                    {!isAT && (
+                      <div style={{ flex: 1.15, minWidth: 0 }}>
+                        <label className="label">REG</label>
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder={String(reg)}
+                            value={regInput}
+                            style={{ flex: 1, minWidth: 0 }}
+                            onFocus={() => {
+                              focusedStatRef.current = 'reg';
+                              setRegInput('');
+                            }}
+                            onChange={(e) => setRegInput(e.target.value.replace(/[^0-9]/g, ''))}
+                            onBlur={() => {
+                              if (focusedStatRef.current === 'reg') focusedStatRef.current = null;
+                              commitStatsInputs('reg');
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn-sm"
+                            title="REGを+1して即時同期"
+                            style={{
+                              minWidth: '34px',
+                              padding: '0 6px',
+                              fontSize: '0.76rem',
+                              fontWeight: 800,
+                              background: 'linear-gradient(180deg, #0284c7, #0369a1)',
+                              flexShrink: 0,
+                            }}
+                            onClick={() => handleQuickBonusAdd('reg')}
+                          >
+                            +1
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -3371,6 +3677,10 @@ export default function App() {
                         const val = Number(e.target.value);
                         setConfirmMin(val);
                         syncMyStatus({ confirmMin: val });
+                        if (val >= 2 && !hideStats) {
+                          const badge = formatConfirmBadge(val);
+                          if (badge) recordLiveEvent('confirm', `${machine}で${badge}`);
+                        }
                       }}
                     >
                       <option value={0}>確定なし</option>
